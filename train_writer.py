@@ -20,7 +20,7 @@ import sheets
 SEED=7301
 
 
-def collect(approved=None):
+def collect(approved=None, *, include_variants=False):
     if approved is None:
         approved=sheets.HOME/'approved'
     pairs=defaultdict(list)
@@ -54,19 +54,22 @@ def collect(approved=None):
                 return
             tile=n.normalize(tile,60 if c.islower() else 68)
         pairs[c].append(tile)
-    index=writing.ROOT/'index.json'
-    idx=json.loads(index.read_text('utf8')) if index.is_file() else {}
-    for c,files in idx.items():
-        for name in files:
-            add(c,writing.ROOT/name)
+    # Read approved cells first. A notebook label (even an invalid crop)
+    # must never claim a calibration slot or win the duplicate check.
     new=set()
     for path in sorted(approved.glob('*/*.png')):
         c=chr(int(path.stem.split('-')[0],16))
         if not n.han(c):
             continue  # The dedicated adapter preserves symbol scale and descenders.
         add(c,path)
-        if c not in idx and pairs.get(c) and n.han(c):
+        if pairs.get(c):
             new.add(c)
+    index=writing.ROOT/'index.json'
+    idx=json.loads(index.read_text('utf8')) if index.is_file() else {}
+    for c,files in idx.items():
+        if include_variants or c not in new:
+            for name in files:
+                add(c,writing.ROOT/name)
     print('Samples:',sum(map(len,pairs.values())),'unique:',len(pairs),'skipped:',len(rejected),flush=True)
     return pairs,new,rejected
 
@@ -205,59 +208,105 @@ def evaluate(net,styles,pairs,hold):
     return stats
 
 
-def run(final=False,steps=1000,batch=32):
+def fit_paths(state, result, engine, info, pairs, new, hold, incumbent, parts_fit, *, stroke_guard=False):
+    """Use the same assembly step for clean training and guarded upgrades."""
+    import pen_flow
+    import train_parts
+    import train_pen
+    previous = state.get('pen',{}).get('parts',{}).get('style',{})
+    guarded = stroke_guard or bool(previous.get('guard'))
+    result['pen']=info
+    policy,report,use_fresh=pen_flow.calibrate(engine,pairs,new,hold,incumbent,
+                                               structured=parts_fit is not None)
+    parts=None
+    if parts_fit is not None:
+        models,training=parts_fit
+        if training['labels']!=info['labels']:
+            raise ValueError('逐笔和部件网络使用了不同的训练字')
+        parts,report['parts']=train_parts.package(models,engine,training,pairs,new,hold)
+    result['adaptive']=report
+    pen_flow.install_policy(state,train_pen.weights(*engine),policy,use_fresh,parts)
+    if parts is not None and guarded:
+        # Calibrate the exact pair of networks used at inference. A guarded
+        # upgrade retains the earlier template engine for protected labels.
+        import pen_guard
+        import pen_model
+        combined = pen_model.restore(state['pen'],n.device())
+        params = pen_guard.fit(pairs,info['labels'],combined)
+        parts['style']['guard'] = report['guard'] = params
+        print('按训练字学习笔宽、横竖间距和起笔，支持字数',params['support'],flush=True)
+    return report
+
+
+def run(final=False,steps=1000,batch=32,stroke_guard=False):
     import train_pen
     import pen_metrics
     import pen_model
+    import pen_install
+    import train_parts
     n.OUT.mkdir(exist_ok=True)
+    target=n.CHECKPOINT if final else n.OUT/'validation.pt'
+    original=pen_install.digest(target)
     print('训练档案',profiles.current.name,torch.__version__,torch.cuda.get_device_name(n.device()),flush=True)
-    pairs,new,rejected=collect()
+    pairs,new,rejected=collect(include_variants=True)
     if not any(n.han(c) for c in pairs):
         raise ValueError('当前档案还没有有效汉字，请先导入汉字表或录入笔记')
     hold=[] if final else split(pairs,new)
-    net,styles,labels=train(pairs,hold,steps,batch,new)
-    assert not set(labels).intersection(hold)
-    result=dict(format=n.FORMAT,pen_ratio=net.pen_ratio,held_out=''.join(hold),labels=''.join(labels),steps=steps,
+    incumbent=None
+    if final and original:
+        incumbent=n.load_model(target,target.stat().st_mtime_ns)[0].paths
+    if incumbent is not None:
+        # Preserve the old fallback generator, style bank and unverified labels.
+        state=torch.load(target,map_location='cpu',weights_only=True)
+        ratio=state.get('pen_ratio')
+        labels=sorted(pairs)
+    else:
+        net,styles,labels=train(pairs,hold,steps,batch,new)
+        assert not set(labels).intersection(hold)
+        ratio=net.pen_ratio
+        state=dict(format=n.FORMAT,pen_ratio=ratio,styles=styles.cpu(),net=net.state_dict())
+    result=dict(format=n.FORMAT,pen_ratio=ratio,held_out=''.join(hold),labels=''.join(labels),steps=steps,
                 samples=sum(len(ts) for c,ts in pairs.items() if c not in hold),new=len(new),skipped=rejected,device=torch.cuda.get_device_name(0))
     if hold:
         result.update(evaluate(net,styles,pairs,hold))
     print('训练逐笔模型并校准个人笔画',flush=True)
     pen,detail,info=train_pen.build(pairs,new,hold,steps,batch)
-    result['pen']=info
+    parts_fit=None
+    if info['clean']:
+        print('按部件、相邻笔画及整字结构训练笔锋网络',flush=True)
+        parts_fit=train_parts.build(pairs,new,hold,steps,batch)
+    print('拟合连续墨迹、字幅、倾斜与收笔，检查固定笔形及随机变体',flush=True)
+    report=fit_paths(state,result,(pen,detail),info,pairs,new,hold,incumbent,parts_fit,
+                     stroke_guard=stroke_guard)
     if hold:
         with torch.inference_mode():
             outlines=n.as_tensor([n.content(c,net.pen_ratio) for c in hold],styles.device)
             old=net(outlines,styles.mean(0).expand(len(hold),-1))[0]
             old=old[:,0].mul(255).round().byte().cpu().numpy()
         ref=[pairs[c][0] for c in hold]
-        fresh=pen_model.predict(pen,detail,hold)
+        fresh=pen_model.predict(*pen_model.restore(state['pen'],n.device()),hold)
         metrics=pen_metrics.measure(hold,old,fresh,ref)
         result['pen_metrics']=metrics
         result['coarse_dice']['stroke_model']=metrics['new']['dice8']
         pen_metrics.comparison(hold,old,fresh,ref,'50 字验证    /    图中汉字未参与个人训练',
                                n.OUT/'comparison.png',5)
         print('逐笔验证',metrics['new']['dice8'],flush=True)
-    target=n.CHECKPOINT if final else n.OUT/'validation.pt'
-    tmp=target.with_suffix('.tmp')
-    torch.save(dict(format=n.FORMAT,pen_ratio=net.pen_ratio,styles=styles.cpu(),
-                    net=net.cpu().state_dict(),pen=train_pen.weights(pen,detail)),tmp)
-    probe=n.generate('山河 ABC abc 123，。',42,tmp)
-    if not probe.getbbox():
-        raise ValueError('输出为空')
-    n.load_model.cache_clear()
-    tmp.replace(target)
-    target.with_suffix('.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),'utf8')
+    if incumbent is not None and not report['accepted'] and parts_fit is None:
+        print('没有通过复核的改进，保留原汉字模型',flush=True)
+    else:
+        pen_install.install(target,state,result,original,incumbent,pairs,new-set(hold))
     if final and not sheets.missing_latin():
         import latin_model
-        latin_model.train()
+        latin_model.train(skip_unchanged=True)
     elif final:
-        print('汉字已更新。英数字表不全，跳过英数训练。',flush=True)
+        print('英数字表不全，跳过英数训练。',flush=True)
     print(target,flush=True)
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--final',action='store_true',help='Use all approved samples for the editor')
+    parser.add_argument('--stroke-guard',action='store_true',help='从训练字学习局部间距与运笔约束')
     parser.add_argument('--steps',type=int,default=1000)
     parser.add_argument('--batch',type=int,default=32,choices=[4,8,16,32,64])
     args=parser.parse_args()

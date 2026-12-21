@@ -4,3 +4,10 @@
 *.bat text eol=crlf
 *.ttf binary
 *.gz binary
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.sha256 text eol=lf
+*.cu text eol=lf
+*.png binary

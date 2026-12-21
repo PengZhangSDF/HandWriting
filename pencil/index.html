@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>纸上 · 笔迹采集</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+<script defer src="flow.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#126556"/><path d="M8 29 12 15 22 9 31 18 25 28 11 32 18 25A4 4 0 1 0 15 22Z" fill="white"/><path d="M25 7 33 15" stroke="white" stroke-width="3"/></svg>纸上</div>
+  <button id="mode" disabled>自由书写</button>
+  <button id="fast" hidden>连续采集</button>
+  <button id="toSentence">整句连写</button>
+  <button id="toSentence3">第3批采集</button>
+  <input id="label" maxlength="64" placeholder="未命名笔迹" aria-label="笔迹名称">
+  <span id="status" role="status">等待落笔</span>
+  <button id="fresh">新建</button>
+  <button id="files" class="main">保存与导出</button>
+</header>
+<main>
+  <aside id="task" hidden>
+    <strong id="char"></strong>
+    <div><b id="stage"></b><p id="message"></p></div>
+    <div class="grow"></div>
+    <button id="next" class="main" disabled>确认 · 下一字 →</button>
+  </aside>
+  <nav>
+    <div class="group" id="colors">
+      <button data-ink="#1c2a38" aria-label="墨黑" aria-pressed="true"></button>
+      <button data-ink="#2458a6" aria-label="靛蓝" aria-pressed="false"></button>
+      <button data-ink="#b64634" aria-label="朱红" aria-pressed="false"></button>
+    </div>
+    <label>笔宽 <input type="range" id="size" min="1" max="14" step=".5" value="5"><output id="sizeText">5 px</output></label>
+    <div class="grow"></div>
+    <button id="grid" aria-pressed="true">点阵</button>
+    <button id="undo" disabled>↶ 撤销</button>
+    <button id="redo" disabled>↷ 重做</button>
+    <button id="play" disabled>▷ 回放</button>
+  </nav>
+  <section id="sheet">
+    <canvas id="paper" class="dots" aria-label="书写区"></canvas>
+    <div id="hint">
+      <svg viewBox="0 0 160 45"><path d="M3 35 Q45 -3 60 9 C76 22 20 57 76 30 S94 28 105 28 Q116 28 130 21 T156 22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+      <strong>用 Apple Pencil 在此书写</strong>
+      <small>试着从轻到重画一条线，观察下方压感变化</small>
+    </div>
+  </section>
+  <footer>
+    <div class="signal"><span id="tool">等待 Apple Pencil</span><canvas id="graph"></canvas></div>
+    <div><span>压力</span><b id="pressure">—</b></div>
+    <div><span>笔宽</span><b id="width">—</b></div>
+    <div><span>仰角</span><b id="angle">—</b></div>
+    <div><span>笔画</span><b id="count">0</b></div>
+    <div><span>采样点</span><b id="points">0</b></div>
+  </footer>
+</main>
+<section id="flow" hidden>
+  <div class="bar">
+    <div class="brand">纸上</div>
+    <b id="flowTitle">连续采集</b>
+    <div id="studioModes" role="group" aria-label="录入内容" hidden>
+      <button data-mode="sentence">40 句连写</button>
+      <button data-mode="han">汉字</button>
+      <button data-mode="symbols">英数符号</button>
+    </div>
+    <span id="position"></span>
+    <span class="grow"></span>
+    <button id="sync" title="点击重试同步">准备中</button>
+    <button id="switchFlow">整句连写</button>
+    <button id="classic">单字模式</button>
+  </div>
+  <div class="track"><div id="filled"></div></div>
+  <div class="lineInfo">
+    <span id="tip">从左到右，写完上行接下行。落笔到下一格即保存上一字。</span>
+    <span class="grow"></span>
+    <label id="sizeLabel">格宽<select id="cellSize"><option value="132">小</option><option value="180" selected>中</option><option value="228">大</option></select></label>
+    <label>笔宽<input type="range" id="penSize" min="1" max="14" step=".5" value="5"></label>
+  </div>
+  <div id="lines"></div>
+  <section id="lineComplete" hidden>
+    <h2>整句连写已完成</h2>
+    <p>请等右上角显示全部句子已存到电脑，再关闭页面。</p>
+  </section>
+  <div class="bar bottom">
+    <span id="stats">等待 Apple Pencil</span>
+    <span class="grow"></span>
+    <button id="undoPen">↶ 撤销一笔</button>
+    <button id="restartChar">重写本字</button>
+    <button id="finish" class="main">保存当前字</button>
+  </div>
+</section>
+<dialog id="menu">
+  <form method="dialog"><button aria-label="关闭">✕</button></form>
+  <h2>保存与导出</h2>
+  <p id="summary"></p>
+  <button id="save" class="main">保存到电脑</button>
+  <p id="result" role="status">通过当前局域网发送本页 JSON，保留全部采样点。</p>
+  <div class="downloads">
+    <button id="json">JSON 原稿</button>
+    <button id="csv">CSV 数据</button>
+    <button id="png">PNG 图片</button>
+  </div>
+  <p>下载保存在当前设备。PNG 只含可见笔迹。</p>
+  <hr>
+  <a href="InkPad.swiftpm.zip" download>下载 iPad 原生版项目 ↓</a>
+  <p>在“文件”中解压后，用 Swift Playgrounds 打开。</p>
+</dialog>
+</body></html>

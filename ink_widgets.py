@@ -3,11 +3,12 @@
 import math
 import random
 from pathlib import Path
-from PySide6.QtCore import Qt, QSize, Signal, QRectF, QPointF
-from PySide6.QtGui import QIcon, QPainter, QPainterPath, QColor, QPixmap, QImage, QPen, QLinearGradient
+from PySide6.QtCore import Qt, QSize, Signal, QRectF, QPointF, QVariantAnimation
+from PySide6.QtGui import QIcon, QPainter, QPainterPath, QColor, QPixmap, QImage, QPen, QLinearGradient, QGradient, QBrush
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QFrame,QWidget,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,
-    QSizePolicy,QScrollArea,QDialog,QDialogButtonBox,QGridLayout,QToolButton)
+    QSizePolicy,QScrollArea,QDialog,QDialogButtonBox,QGridLayout,QToolButton,QComboBox,
+    QLineEdit,QMessageBox,QGraphicsEffect)
 from PIL import ImageOps,Image
 import code_sheet
 
@@ -85,7 +86,12 @@ QPushButton#preset:checked {color:#0d695c;background:#e4f4ed;border:1px solid #8
 QPushButton:disabled,QPushButton#primary:disabled,QPushButton#danger:disabled {background:#e4ebe8;color:#798b85;border-color:#e4ebe8;}
 QLineEdit,QPlainTextEdit,QTextBrowser,QTextEdit,QSpinBox,QDoubleSpinBox,QComboBox {background:#fbfcfc;border:1px solid #d9e3df;selection-background-color:#177667;border-radius:9px;padding:8px;}
 QLineEdit:focus,QPlainTextEdit:focus,QTextEdit:focus,QComboBox:focus {border:1px solid #308e7e;}
-QComboBox#writer {background:#214a48;border:1px solid #3c635f;color:white;font-size:14px;}
+QComboBox#writer {background:#edf6f3;border:1px solid #99bdb2;color:#123e39;font-size:14px;font-weight:600;selection-color:#ffffff;selection-background-color:#10695c;}
+QComboBox#writer:hover,QComboBox#writer:focus {background:#ffffff;color:#103d37;border-color:#65cbb2;}
+QComboBox#writer:disabled {background:#d3e2dd;color:#45635e;}
+QComboBox#writer QAbstractItemView {background:#ffffff;color:#163f39;selection-background-color:#10695c;selection-color:#ffffff;outline:none;border:1px solid #9dbbb4;}
+QComboBox#writer QAbstractItemView::item {background:#ffffff;color:#163f39;min-height:30px;padding:2px 6px;}
+QComboBox#writer QAbstractItemView::item:selected,QComboBox#writer QAbstractItemView::item:hover {background:#10695c;color:#ffffff;}
 QComboBox::drop-down {border:none;width:24px;}
 QComboBox::down-arrow {image:url("CHEVRON_PATH");width:16px;height:16px;}
 QComboBox QAbstractItemView {background:white;color:#203e3b;selection-background-color:#d5ede6;selection-color:#153e3c;padding:4px;}
@@ -147,6 +153,40 @@ def button(parent,text,slot,key='',style='',stretch=0):
         item.clicked.connect(lambda:slot())
     parent.addWidget(item,stretch)
     return item
+
+
+class GuideGlow(QGraphicsEffect):
+    """Moving rainbow rim for the unread model guide."""
+    colors=('#ff5585','#ff963f','#ffe459','#4cf99d','#36e7ff','#7996ff','#d666ff','#ff5585')
+
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.phase=QVariantAnimation(self)
+        self.phase.setStartValue(0.0)
+        self.phase.setEndValue(1.0)
+        self.phase.setDuration(4200)
+        self.phase.setLoopCount(-1)
+        self.phase.valueChanged.connect(self.update)
+        self.phase.start()
+
+    def draw(self,painter):
+        self.drawSource(painter)
+        rect=self.sourceBoundingRect().adjusted(4,4,-4,-4)
+        span=QPointF(rect.width(),rect.height())
+        start=rect.topLeft()-span*self.phase.currentValue()
+        gradient=QLinearGradient(start,start+span)
+        gradient.setSpread(QGradient.RepeatSpread)
+        for i,color in enumerate(self.colors):
+            gradient.setColorAt(i/(len(self.colors)-1),QColor(color))
+        brush=QBrush(gradient)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setBrush(Qt.NoBrush)
+        for width,opacity in ((10,.06),(8,.13),(6,.23),(3.5,.38),(2,1)):
+            painter.setOpacity(opacity)
+            painter.setPen(QPen(brush,width))
+            painter.drawRoundedRect(rect,9,9)
+        painter.restore()
 
 
 class Drop(QFrame):
@@ -214,27 +254,117 @@ class Landscape(QFrame):
 
 
 class Picture(QWidget):
+    regionSelected=Signal(object)
+
     def __init__(self):
         super().__init__()
         self.pix=None
+        self.ink_page=None
+        self.scaled=None
+        self.zoom_point=None
+        self.selectable=False
+        self.selection=None
+        self.drag_start=None
         self.setMinimumSize(260,190)
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
 
-    def show_image(self,im):
+    def show_image(self,im,ink_page=None):
+        self.ink_page=ink_page
+        self.scaled=None
+        self.zoom_point=None
+        self.setToolTip('按住鼠标左键并拖动，放大查看笔画。' if ink_page else '')
         self.pix=pixmap(im) if im is not None else None
+        self.selection=None
         self.update()
+
+    def image_rect(self):
+        if not self.pix:
+            return QRectF()
+        size=self.pix.size().scaled(self.size()-QSize(22,22),Qt.KeepAspectRatio)
+        return QRectF((self.width()-size.width())/2,(self.height()-size.height())/2,
+                      size.width(),size.height())
+
+    def region_at(self,point):
+        rect=self.image_rect()
+        return ((point.x()-rect.left())/rect.width(),(point.y()-rect.top())/rect.height())
+
+    def mousePressEvent(self,event):
+        if self.ink_page and event.button()==Qt.LeftButton and self.image_rect().contains(event.position()):
+            self.zoom_point=event.position()
+            self.update()
+            event.accept()
+        elif self.selectable and self.pix and event.button()==Qt.LeftButton and self.image_rect().contains(event.position()):
+            self.drag_start=event.position()
+            self.selection=None
+            self.update()
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self,event):
+        if self.zoom_point is not None:
+            self.zoom_point=event.position()
+            self.update()
+            event.accept()
+        elif self.drag_start is not None:
+            self.selection=(*self.region_at(self.drag_start),*self.region_at(event.position()))
+            self.update()
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self,event):
+        if self.zoom_point is not None and event.button()==Qt.LeftButton:
+            self.zoom_point=None
+            self.update()
+            event.accept()
+        elif self.drag_start is not None and event.button()==Qt.LeftButton:
+            start=self.region_at(self.drag_start)
+            end=self.region_at(event.position())
+            x0,x1=sorted((max(0.,min(1.,start[0])),max(0.,min(1.,end[0]))))
+            y0,y1=sorted((max(0.,min(1.,start[1])),max(0.,min(1.,end[1]))))
+            self.selection=(x0,y0,x1,y1)
+            self.drag_start=None
+            self.regionSelected.emit(self.selection)
+            self.update()
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
 
     def paintEvent(self,ev):
         p=QPainter(self)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, self.ink_page is None)
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor('#eaf0ee'))
         p.drawRoundedRect(self.rect(),12,12)
         if self.pix:
-            size=self.pix.size().scaled(self.size()-QSize(22,22),Qt.KeepAspectRatio)
-            p.drawPixmap((self.width()-size.width())//2,(self.height()-size.height())//2,
-                         size.width(),size.height(),self.pix)
+            rect=self.image_rect()
+            if self.ink_page is not None:
+                size=rect.toRect().size()*self.devicePixelRatioF()
+                if self.scaled is None or self.scaled.size()!=size:
+                    self.scaled=pixmap(self.ink_page.raster((size.width(),size.height())))
+                if self.zoom_point is None:
+                    p.drawPixmap(rect.toRect(),self.scaled)
+                else:
+                    # Re-sample the outlines instead of enlarging the thumbnail.
+                    u,v=self.region_at(self.zoom_point)
+                    w,h=self.ink_page.size
+                    dw,dh=min(w,self.width()/4),min(h,self.height()/4)
+                    x=max(0,min(w-dw,w*u-dw/2))
+                    y=max(0,min(h-dh,h*v-dh/2))
+                    pixels=self.size()*self.devicePixelRatioF()
+                    detail=self.ink_page.raster((pixels.width(),pixels.height()),(x,y,x+dw,y+dh))
+                    p.drawPixmap(self.rect(),pixmap(detail))
+            else:
+                p.drawPixmap(rect.toRect(),self.pix)
+            if self.selection:
+                x0,y0,x1,y1=self.selection
+                select=QRectF(rect.left()+x0*rect.width(),rect.top()+y0*rect.height(),
+                              (x1-x0)*rect.width(),(y1-y0)*rect.height())
+                p.setPen(QPen(QColor('#d34f3e'),2,Qt.DashLine))
+                p.setBrush(QColor(211,79,62,35))
+                p.drawRect(select)
         else:
             p.setPen(QColor('#51736f'))
             p.drawText(self.rect(),Qt.AlignCenter,'等待生成预览')
@@ -242,35 +372,64 @@ class Picture(QWidget):
 
 
 class ReviewDialog(QDialog):
+    LATER=2
     def __init__(self,parent,batch,name):
         super().__init__(parent)
         self.setWindowTitle('核对训练样本 · '+name)
         self.resize(min(1080,parent.width()),min(820,parent.height()))
         stack=layout(self,pad=18)
         special=batch.page==code_sheet.ID
-        labels=['汉字表 '+str(i+1) for i in range(5)]+['英数补写 '+str(i+1) for i in range(3)]+['英数专项表','笔记']
+        import latin_sheet
+        connected=batch.page==latin_sheet.ID
+        labels=['汉字表 '+str(i+1) for i in range(5)]+['英数补写 '+str(i+1) for i in range(3)]+['英数专项表','英数连写','笔记']
         label(stack,labels[batch.page]+'   /   '+name,'heading')
         label(stack,batch.tip,'muted',True)
-        label(stack,'绿色为选中，红色为跳过。点击可切换，空白不可选。'+
-            (' 连写行仅归档，重导将备份上次选中的单字。' if special else ' 同页重导会先备份旧样本。'),'small',True)
+        self.batch=batch
+        if batch.notes:
+            label(stack,'绿色选中，红色跳过。右键对照原图、改字。分数用于筛选，不代表准确率。组号仅区分本页笔迹，请核对书写者。','small',True)
+            tools=row(stack)
+            self.groups=QComboBox()
+            self.groups.addItem('全部笔迹',None)
+            for group in sorted({g.writer for g in batch.notes}):
+                self.groups.addItem('笔迹组 '+str(group) if group else '待定笔迹',group)
+            tools.addWidget(self.groups)
+            self.filter=QComboBox()
+            self.filter.addItems(['全部字样','只看待核对','只看推荐','只看重切后采用'])
+            tools.addWidget(self.filter)
+            tools.addStretch()
+            button(tools,'选中本组推荐',self.select_recommended)
+            button(tools,'清空全部',lambda:self.mark(set()))
+        else:
+            label(stack,'绿色为选中，红色为跳过。点击可切换，空白不可选。'+
+                (' 确认后另存一批，不覆盖单字模型。' if connected else
+                 ' 连写行仅归档，重导将备份上次选中的单字。' if special else ' 同页重导会先备份旧样本。'),'small',True)
         scroll=QScrollArea()
         scroll.setWidgetResizable(True)
         body=QWidget()
         grid=QGridLayout(body)
+        grid.setAlignment(Qt.AlignTop)
+        self.grid=grid
         grid.setSpacing(5)
         scroll.setWidget(body)
         stack.addWidget(scroll,1)
         self.tiles=[]
-        columns=13 if special else 10
+        columns=3 if connected else 13 if special else 10
         for i,(c,tile,flag) in enumerate(batch.tiles[:104] if special else batch.tiles):
             opt=QToolButton()
             opt.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            opt.setText(('? ' if i in batch.suspect else '')+('&&' if c=='&' else c)+flag)
+            opt.setText(('? ' if i in batch.suspect else '')+c.replace('&','&&')+flag)
+            if batch.notes:
+                g=batch.notes[i]
+                opt.setText(f'{c}  {g.score}分\n组{g.writer or "?"} · '+('推荐' if g.recommended else '待核'))
+                opt.setToolTip(f'第 {g.line+1} 行第 {g.position+1} 字 · '+(g.reason or '复核一致')+
+                               (' · 已重切' if g.retried else '')+'\n右键查看原图或更正标签')
+                opt.setContextMenuPolicy(Qt.CustomContextMenu)
+                opt.customContextMenuRequested.connect(lambda _,idx=i:self.edit_note(idx))
             opt.setIcon(QIcon(pixmap(ImageOps.invert(tile.convert('L')))))
-            opt.setIconSize(QSize(46,46))
+            opt.setIconSize(QSize(230 if connected else 46,46))
             opt.setCheckable(True)
-            opt.setStyleSheet('padding:3px;font-size:12px;')
-            opt.setEnabled(not flag or special and flag=='越界')
+            opt.setStyleSheet('padding:3px;font-size:12px;min-height:'+('90px;' if batch.notes else '72px;'))
+            opt.setEnabled(not flag or (special or connected) and flag=='越界')
             opt.setChecked(not flag and i not in batch.suspect)
             opt.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
             opt.toggled.connect(self.update_count)
@@ -278,9 +437,85 @@ class ReviewDialog(QDialog):
             self.tiles.append(opt)
         footer=row(stack)
         button(footer,'跳过本页',self.reject)
+        if batch.notes:
+            button(footer,'稍后核对',lambda:self.done(self.LATER))
         footer.addStretch()
-        self.confirm=button(footer,'确认',self.accept,'check','primary')
+        self.confirm=button(footer,'确认',self.finish_review,'check','primary')
+        if batch.notes:
+            self.selection_info=label(footer,'','small')
+            self.groups.currentIndexChanged.connect(self.show_subset)
+            self.filter.currentIndexChanged.connect(self.show_subset)
+            self.show_subset()
         self.update_count()
+
+    def show_subset(self):
+        group=self.groups.currentData()
+        mode=self.filter.currentIndex()
+        visible=0
+        for i,opt in enumerate(self.tiles):
+            g=self.batch.notes[i]
+            show=(group is None or g.writer==group) and (True,not g.recommended,g.recommended,g.retried)[mode]
+            self.grid.removeWidget(opt)
+            opt.setVisible(show)
+            if show:
+                self.grid.addWidget(opt,visible//10,visible%10)
+                visible+=1
+        self.selection_info.setText(f'显示 {visible} 项'+(' · 导入含隐藏选项' if visible!=len(self.tiles) else ''))
+
+    def mark(self,ids):
+        for i,opt in enumerate(self.tiles):
+            opt.blockSignals(True)
+            opt.setChecked(i in ids)
+            opt.blockSignals(False)
+        self.update_count()
+
+    def select_recommended(self):
+        group=self.groups.currentData()
+        if group is None and len({g.writer for g in self.batch.notes})>1:
+            QMessageBox.information(self,'选择笔迹组','请先选择与当前档案相符的一组笔迹。')
+            return
+        self.mark({i for i,g in enumerate(self.batch.notes)
+                   if g.recommended and (group is None or group==g.writer)})
+
+    def edit_note(self,i):
+        g=self.batch.notes[i]
+        view=QDialog(self)
+        view.setWindowTitle('核对单字')
+        stack=layout(view,pad=18)
+        label(stack,f'第 {g.line+1} 行第 {g.position+1} 字 · '+(g.reason or '复核一致'),'heading')
+        bar=row(stack)
+        for title,im in [('原图局部',g.source),('提取结果',ImageOps.invert(g.tile))]:
+            col=layout()
+            bar.addLayout(col)
+            label(col,title,'muted')
+            label(col).setPixmap(pixmap(im).scaled(158,158,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        text=QLineEdit(g.label)
+        stack.addWidget(text)
+        label(stack,'更正后仍需在本页点击确认导入。','small')
+        actions=row(stack)
+        button(actions,'取消',view.reject)
+        save=button(actions,'采用并选中',view.accept,'check','primary')
+        text.textChanged.connect(lambda t:save.setEnabled(len(t)==1 and t.isalnum()))
+        if view.exec():
+            c=text.text()
+            if len(c)==1 and c.isalnum():
+                if c!=g.label:
+                    g.label=c
+                    g.verified=False
+                    g.reason='人工更正'
+                    self.batch.tiles[i]=(c,g.tile,'')
+                self.tiles[i].setText(c+'\n人工核对')
+                self.tiles[i].setToolTip('已人工核对，右键查看原图')
+                self.tiles[i].setChecked(True)
+                self.show_subset()
+        view.deleteLater()
+
+    def finish_review(self):
+        if self.batch.notes and len({self.batch.notes[i].writer for i in self.selected()})>1:
+            if QMessageBox.question(self,'核对书写者','已选择多个笔迹组，确认都属于当前书写者并合并导入？',
+                                    QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
+                return
+        self.accept()
 
     def selected(self):
         return {i for i,t in enumerate(self.tiles) if t.isChecked()}

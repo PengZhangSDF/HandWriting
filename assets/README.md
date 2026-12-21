@@ -6,6 +6,12 @@
 
 Copyright (C) 1999 Arphic Technology Co., Ltd. 数据及上述修改按 [Arphic Public License](ARPHICPL.TXT) 提供。原始许可全文与文件内的修改声明一并保留。
 
+## 第四版部件数据
+
+`decomposition.json.gz` 来自 [Make Me a Hanzi 的 dictionary.txt](https://github.com/skishore/makemeahanzi/blob/master/dictionary.txt)。2026-12-15 只保留与本目录笔画库匹配的 9,574 个字及其结构描述序列和逐笔归属，按字符索引，未保留读音和释义。部件归属不明确时保留空值，由模型按整字处理。
+
+原始字典 SHA-256 为 `744bb05d5b0742e9ee35c37791f94d56a173349b3367569e7ca11e510364d203`。修改后的数据 SHA-256 为 `926990c11940e29f3901aa2a73410dbdb57c602bb54270bb6ccd02ab57a00e36`。依照 LGPL-3.0-or-later 分发，见[上游声明](Decomposition-COPYING.txt)、[Unicode 声明与 LGPLv3](Decomposition-LGPL.txt) 和 [GPLv3 全文](GPL-3.0.txt)。笔画中心线沿用上述 Arphic 许可。
+
 ## 图像变形模型
 
 用于本地字形渲染。各字体版权信息及 SIL Open Font License 1.1 全文见本目录对应的 OFL.txt。

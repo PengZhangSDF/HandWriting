@@ -25,6 +25,9 @@ def collect():
     for c, path in sheets.latin_files():
         with Image.open(path) as im:
             bank[c].append(np.array(im.convert('L')))
+    from ink_recorder import symbol_images
+    for c, image in symbol_images(profiles.current):
+        bank[c].append(np.array(image))
     missing = ''.join(c for c, data in bank.items() if not data)
     if missing:
         raise ValueError('手写样本缺失，保留原模型。缺少 ' + missing)
@@ -74,6 +77,11 @@ def place(c, a):
     # A short letter enlarged from a word would otherwise get a much thicker
     # stroke than a large single-cell example made with the very same pen.
     tile = cv2.GaussianBlur(tile, (3, 3), .55)
+    # At punctuation sizes a thin tablet line can shrink below the outline
+    # threshold. Recover contrast without changing its bounds or aspect.
+    peak = int(tile.max())
+    if 0 < peak < 128:
+        tile = cv2.convertScaleAbs(tile, alpha=255/peak)
     centerline = n._pen_outline(tile, 1., keep_position=True)
     return cv2.addWeighted(centerline, .79, tile, .21, 0)
 
@@ -97,13 +105,21 @@ def similarity(p, t):
     return (2*(p*t).sum((1, 2, 3))+.1) / ((p*p+t*t).sum((1, 2, 3))+.1)
 
 
-def train(steps=2400):
+def train(steps=2400, *, skip_unchanged=False):
     print('训练档案', profiles.current.name, flush=True)
     dev = n.device()
     torch.manual_seed(1407)
     bank = collect()
     labels = ''.join(c * len(data) for c, data in bank.items())
     targets = np.stack([place(c, a) for c, data in bank.items() for a in data])
+    fingerprint = sha256(labels.encode() + targets.tobytes()).hexdigest()
+    meta = CHECKPOINT.with_suffix('.json')
+    if skip_unchanged and CHECKPOINT.exists() and meta.exists():
+        previous = json.loads(meta.read_text('utf8'))
+        if previous.get('training_sha256') == fingerprint:
+            load(CHECKPOINT.stat().st_mtime_ns)
+            print('英数样本未变化，沿用现有模型', flush=True)
+            return
     print('Samples', len(labels), 'labels', len(set(labels)), torch.cuda.get_device_name(), flush=True)
     net = Adapter(len(labels)).to(dev)
     y = n.as_tensor(targets, dev)
@@ -130,7 +146,7 @@ def train(steps=2400):
             raise RuntimeError('拟合不足，保留原模型')
     stats = dict(format=FORMAT, steps=steps, samples=len(labels),
                  counts={c: len(data) for c, data in bank.items()},
-                 training_sha256=sha256(labels.encode() + targets.tobytes()).hexdigest(),
+                 training_sha256=fingerprint,
                  train_dice_mean=dice.mean().item(), train_dice_min=dice.min().item())
     n.OUT.mkdir(exist_ok=True)
     tmp = CHECKPOINT.with_suffix('.tmp')

@@ -1,0 +1,55 @@
+:root { color-scheme: light; font: 15px/1.45 system-ui, "Microsoft YaHei", sans-serif; color: #202d31; background: #f3f5f3; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+header { display: flex; align-items: center; gap: 16px; padding: 12px 18px; border-bottom: 1px solid #cbd3d0; background: #fff; }
+h1 { font-size: 18px; line-height: 1.2; margin: 0; white-space: nowrap; }
+#summary { color: #536164; margin-left: auto; text-align: right; }
+main { width: min(1500px, 100%); margin: 0 auto; padding: 14px 18px 22px; }
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 12px; }
+select, button { min-height: 38px; border: 1px solid #9ca9a6; border-radius: 4px; background: #fff; color: #202d31; padding: 7px 10px; font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .48; }
+button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-visible { outline: 3px solid #e49c45; outline-offset: 2px; }
+.command { background: #164d4c; border-color: #164d4c; color: #fff; }
+.danger { background: #fff; border-color: #a74836; color: #8a2e22; }
+#lineSelect { min-width: min(440px, 100%); flex: 1 1 300px; }
+#prompt { margin: 8px 0 12px; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
+#status { min-height: 22px; color: #596867; }
+#status.issue { color: #a02c20; }
+#glyphs { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-height: 44px; padding: 3px 0 12px; }
+.glyph { min-width: 36px; height: 36px; border: 1px solid transparent; background: transparent; border-radius: 4px; padding: 2px 5px; font: 22px/1 "Microsoft YaHei", sans-serif; color: #263536; }
+.glyph.selected { border-color: #bd592e; background: #fff2e8; }
+.glyph.disagreement { box-shadow: inset 0 -2px #bf563c; }
+.glyph.marked::after { content: "•"; color: #277870; font-size: 12px; display: block; height: 0; transform: translateY(0); }
+.boundary { color: #697775; font-size: 13px; }
+#activeBoundary { display: inline-flex; align-items: center; gap: 7px; margin: 0 0 10px; min-height: 29px; font-size: 16px; }
+#activeBoundary strong { font-size: 20px; }
+#candidatePanel { margin: 0 0 10px; border-top: 1px solid #d7dfdc; border-bottom: 1px solid #d7dfdc; }
+.candidate-heading { display: flex; align-items: center; justify-content: space-between; padding: 5px 0; }
+#boundaryCandidates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 0 8px; }
+.candidate-row { display: grid; grid-template-columns: minmax(82px, auto) minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px; border: 1px solid #d1dad7; border-radius: 4px; background: #fff; }
+.candidate-row.disagreement { border-color: #c47730; background: #fff8ef; }
+.candidate-name { font-weight: 650; white-space: nowrap; }
+.candidate-detail { min-width: 0; color: #536164; font-size: 12px; overflow-wrap: anywhere; }
+.candidate-row button { min-height: 30px; padding: 3px 7px; font-size: 12px; white-space: nowrap; }
+.candidate-automatic .candidate-name { color: #386c9b; }
+#stage { overflow: auto; border: 1px solid #bcc8c4; border-radius: 4px; background: #fff; min-height: 210px; max-height: 58vh; }
+#paper { min-width: 100%; padding: 18px; width: max-content; }
+canvas { display: block; height: auto; max-width: none; touch-action: pan-x pan-y; cursor: crosshair; }
+.point-tools { display: grid; grid-template-columns: auto minmax(120px, 1fr) auto; align-items: center; gap: 10px; padding: 11px 0 4px; }
+#sampleMetrics { min-height: 22px; padding: 2px 0 4px; overflow-wrap: anywhere; }
+input[type="range"] { width: 100%; accent-color: #1c7470; }
+.footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
+.footer .spacer { flex: 1; }
+.small { font-size: 13px; color: #596867; }
+@media (max-width: 600px) {
+  header { align-items: flex-start; flex-wrap: wrap; gap: 6px 12px; padding: 10px 12px; }
+  #summary { margin-left: 0; text-align: left; width: 100%; }
+  main { padding: 10px 12px 16px; }
+  #stage { max-height: 48vh; min-height: 170px; }
+  #paper { padding: 14px 10px; }
+  .point-tools { grid-template-columns: auto minmax(70px, 1fr) auto; gap: 6px; }
+  .footer .spacer { flex-basis: 100%; }
+  #boundaryCandidates { grid-template-columns: 1fr; gap: 5px; }
+  .candidate-row { grid-template-columns: 96px minmax(0, 1fr) auto; }
+}

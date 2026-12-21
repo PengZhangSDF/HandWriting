@@ -10,6 +10,7 @@ from pypdf import PdfReader
 import code_sheet
 import ink_ai
 import ink_training
+import latin_sheet
 import neural
 import pen_model
 import profiles
@@ -22,21 +23,26 @@ def verify():
     original = profiles.current
     with TemporaryDirectory() as temp:
         root = Path(temp).resolve()
-        templates = [root / name for name in ('han.pdf', 'latin.pdf', 'extra.pdf')]
+        templates = [root / name for name in ('han.pdf', 'latin.pdf', 'extra.pdf', 'flow.pdf')]
         with (patch.object(profiles, 'registry', profiles.Registry(root)),
               patch.object(ink_ai, 'SETTINGS', root / 'settings' / 'ai.json'),
               patch.object(ink_ai.request, 'build_opener', side_effect=AssertionError('Network disabled')) as network,
               patch.object(sheets, 'PDF', templates[0]),
               patch.object(code_sheet, 'PDF', templates[1]),
-              patch.object(sheets, 'LATIN_PDF', templates[2])):
+              patch.object(sheets, 'LATIN_PDF', templates[2]),
+              patch.object(latin_sheet, 'PDF', templates[3]),
+              patch.object(studio.QMessageBox, 'warning', side_effect=AssertionError('Template creation failed')),
+              patch.object(studio.QMessageBox, 'information', side_effect=AssertionError('Missing template'))):
             try:
                 profiles.activate(profiles.registry.get())
                 window = studio.Studio()
+                assert window.paper.count() == 4
+                assert window.tablet.session.server.server_address[0] == '127.0.0.1'
                 cfg = window.config
                 assert not any((cfg.endpoint, cfg.model, cfg.key, cfg.assist, cfg.vision))
                 assert ink_training.inventory()['counts'] == [0] * 6
                 with patch.object(studio.os, 'startfile') as opened:
-                    for path, pages in zip(templates, (5, 1, 3)):
+                    for path, pages in zip(templates, (5, 1, 3, 1)):
                         window.open_file(path)
                         opened.assert_called_with(path)
                         assert len(PdfReader(path).pages) == pages

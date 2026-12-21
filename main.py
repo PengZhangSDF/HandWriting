@@ -3,6 +3,9 @@
 import math
 import writing
 import profiles
+import ink_modes
+import ink_release
+from ink_labels import model_label
 import tkinter as tk
 from functools import lru_cache
 from pathlib import Path
@@ -10,6 +13,8 @@ from tkinter import ttk, filedialog, colorchooser, messagebox, simpledialog
 
 from PIL import Image, ImageFont, ImageOps, ImageFilter, ImageTk
 from handright import Template, handwrite
+
+ink_release.register()
 
 FONTS = Path("C:/Windows/Fonts")
 DEFAULT = next((str(FONTS / f) for f in ("STXINGKA.TTF", "simkai.ttf", "msyh.ttc")
@@ -24,6 +29,9 @@ def handwriting(text, font, seed):
             import neural
         except (ImportError, OSError) as exc:
             raise RuntimeError(f"模型依赖无法加载，请检查 CUDA 版 PyTorch。{exc}") from exc
+        if font=="@model" and ink_release.personal_file(profiles.current,ink_modes.current()):
+            import ink_personal
+            return ink_personal.generate(text,seed)
         return neural.generate(text,seed,use_pen=font=="@model")
     if font in ("@mine", "@estimate"):
         return writing.personal(text, seed, font == "@estimate")
@@ -150,6 +158,8 @@ class Editor(tk.Tk):
         self.profile_box.pack(side="left", padx=8)
         self.profile_box.bind("<<ComboboxSelected>>", self.select_profile)
         ttk.Button(bar, text="新建档案…", command=self.create_profile).pack(side="left")
+        self.ink_source = ttk.Combobox(bar, state="readonly", width=24)
+        self.ink_source.bind("<<ComboboxSelected>>", self.select_ink)
         self.profile_hint = ttk.Label(bar)
         self.profile_hint.pack(side="left", padx=10)
         self.refresh_profiles()
@@ -165,11 +175,11 @@ class Editor(tk.Tk):
     @staticmethod
     def latin_only():
         models = profiles.current.models
-        return (models / 'latin.pt').is_file() and not (models / 'writer.pt').is_file()
+        return (models / 'latin.pt').is_file() and not (models / 'writer.pt').is_file() and not ink_modes.current()
 
     @staticmethod
     def default_mode():
-        if (profiles.current.models / 'writer.pt').is_file() or Editor.latin_only():
+        if ink_modes.current() or (profiles.current.models / 'writer.pt').is_file() or Editor.latin_only():
             return '模型生成'
         if (profiles.current.notes / 'model.json').is_file():
             return '个人笔迹 · 仅原字'
@@ -184,7 +194,27 @@ class Editor(tk.Tk):
         models = profiles.current.models
         trained = [kind for kind, file in [('汉字', 'writer.pt'), ('英数', 'latin.pt')]
                    if (models / file).is_file()]
+        source = ink_modes.current()
+        if source and '汉字' not in trained:
+            trained.insert(0,'汉字')
         self.profile_hint.config(text='、'.join(trained)+'已训练' if trained else '待训练 · 请导入表格')
+        self.ink_choices = ink_modes.choices()
+        self.ink_source.configure(values=tuple(model_label(name) for name in self.ink_choices.values()))
+        if source is None:
+            self.ink_source.pack_forget()
+        else:
+            self.ink_source.pack(side="left", padx=6, before=self.profile_hint)
+            self.ink_source.set(model_label(self.ink_choices[source]))
+
+    def select_ink(self, event=None):
+        try:
+            ink_modes.select(tuple(self.ink_choices)[self.ink_source.current()])
+            _clear_ink(profiles.current)
+            self.mode.set("模型生成")
+            self.schedule()
+        except (OSError, ValueError) as exc:
+            self.refresh_profiles()
+            messagebox.showerror("无法切换汉字模型", str(exc), parent=self)
 
     def create_profile(self):
         name = simpledialog.askstring('新建笔迹档案', '输入昵称。新档案的样本和模型从空白开始。', parent=self)

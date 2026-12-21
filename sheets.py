@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 import profiles
 from PIL import Image,ImageOps
+from pencil.latin_plan import CHARS as LATIN_CHARS
 
 BASE=Path(__file__).resolve().parent
 @profiles.bind
@@ -16,7 +17,6 @@ PDF=BASE/'output'/'pdf'/'handwriting-A4.pdf'
 PAGES=(BASE/'practice'/'labels.txt').read_text('utf8').splitlines()
 assert len(PAGES)==5 and all(len(p)==100 for p in PAGES) and len(set(''.join(PAGES)))==500
 LATIN_PDF=PDF.with_name('letters-numbers-symbols-A4.pdf')
-LATIN_CHARS='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'+r"""()[]{}<>+-*/=_%&|!?:;,.#'"\^~$@`"""+'×÷≤≥→∞'
 assert len(set(LATIN_CHARS))==len(LATIN_CHARS)==100
 
 def latin_files():
@@ -46,15 +46,15 @@ def coords(i):
 
 
 def ensure_template(path):
-    """Build only the requested blank PDF on a fresh installation."""
+    """Generate only the requested blank PDF on first use."""
     import code_sheet
-    if path not in (PDF, LATIN_PDF, code_sheet.PDF):
+    import latin_sheet
+    builders = {PDF: create, LATIN_PDF: lambda: create(supplement=True),
+                code_sheet.PDF: code_sheet.create, latin_sheet.PDF: latin_sheet.create}
+    if path not in builders:
         raise ValueError('未知采集表')
     if not path.is_file():
-        if path == code_sheet.PDF:
-            code_sheet.create()
-        else:
-            create(supplement=path == LATIN_PDF)
+        builders[path]()
     return path
 
 
@@ -146,6 +146,11 @@ def read_sheet(im, *, include_code=False):
     pages=[j for j in range(len(ALL_PAGES)) if sum(4*j+i in marks for i in range(4))>=3]
     if include_code:
         import code_sheet
+        import latin_sheet
+        if sum(4*latin_sheet.ID+i in marks for i in range(4))>=3:
+            if pages or sum(4*code_sheet.ID+i in marks for i in range(4))>=3:
+                raise ValueError("请一次只拍一张表")
+            return latin_sheet.ID,latin_sheet.read(gray,marks)
         if sum(4*code_sheet.ID+i in marks for i in range(4))>=3:
             if pages:
                 raise ValueError("请一次只拍一张表")

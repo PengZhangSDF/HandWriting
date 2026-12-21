@@ -95,12 +95,12 @@ def image_url(im, edge=1536):
     return 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()
 
 
-def message(prompt, images=()):
+def message(prompt, images=(), *, edge=1536):
     if not images:
         return {'role':'user','content':prompt}
     content = [{'type':'text','text':prompt}]
     for im in images:
-        content.append({'type':'image_url','image_url':{'url':image_url(im)}})
+        content.append({'type':'image_url','image_url':{'url':image_url(im,edge)}})
     return {'role':'user','content':content}
 
 

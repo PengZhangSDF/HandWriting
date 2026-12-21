@@ -127,7 +127,7 @@ def render(path,keep,width,side=48,samples=34):
     return (1-torch.exp(-img)).unsqueeze(1)
 
 
-def draw(paths,probs,widths,rng=None):
+def draw(paths,probs,widths,rng=None,*,exit_pressure=.78,scale=1.):
     """Render subpixel paths with pen pressure, preserving natural pen lifts."""
     im=np.zeros((SIZE*4,SIZE*4),np.uint8)
     omit=omission(paths,probs)
@@ -142,8 +142,8 @@ def draw(paths,probs,widths,rng=None):
             width*=rng.uniform(.92,1.06)
         q=np.rint((q+48)*4).astype('int32')
         # Subtle pressure changes along the pen motion, with a tapered exit.
-        w=float(.55*width+.45)*11.6
-        for lo,hi,pressure in ((0,3,.91),(2,8,1.03),(7,10,.96),(9,K,.78)):
+        w=float(.55*width+.45)*11.6*scale
+        for lo,hi,pressure in ((0,3,.91),(2,8,1.03),(7,10,.96),(9,K,exit_pressure)):
             cv2.polylines(im,[q[lo:hi]],False,238,max(4,round(w*pressure)),cv2.LINE_AA)
     return cv2.resize(cv2.GaussianBlur(im,(5,5),1.04),(SIZE,SIZE),interpolation=cv2.INTER_AREA)
 
@@ -157,10 +157,25 @@ def omission(paths,probs):
 
 
 def restore(state,dev):
-    if state['version']!=1:
+    if state['version'] not in (1,2,3,4):
         raise ValueError('不支持的逐笔模型版本')
     net=Ensemble([Dynamics() for _ in range(state['ensemble_size'])])
     net.load_state_dict(state['model'])
+    if state['version']>=2:
+        net.adaptive=state['adaptive']
+    if state.get('unseen'):
+        net.unseen=restore(state['unseen'],dev)
+    if state['version']==4:
+        import pen_nib
+        parts = state['parts']
+        net.parts = (pen_nib.restore(parts,dev),parts['style'])
+        net.protected = frozenset(net.adaptive['protected'])
+    if 'pencil_dynamics' in state:
+        if 'sentence_transfer_v1' in state['pencil_dynamics']:
+            from pencil_transfer import TransferPencil as Pencil
+        else:
+            from pencil_dynamics import Pencil
+        net.pencil = Pencil(state['pencil_dynamics'])
     detail={k:v.to(dev) for k,v in state['detail'].items()} if state['detail'] else None
     if detail is not None and 'motion' not in detail:
         from pen_detail import motion_bank
@@ -169,7 +184,7 @@ def restore(state,dev):
 
 
 @torch.inference_mode()
-def predict(net,detail,chars,seed=None,return_paths=False):
+def predict(net,detail,chars,seed=None,return_paths=False,*,unmodified=False,refine=True):
     import pen_detail
     dev=next(net.parameters()).device
     rng=np.random.default_rng(seed) if seed is not None else None
@@ -177,10 +192,61 @@ def predict(net,detail,chars,seed=None,return_paths=False):
     for start in range(0,len(chars),64):
         group=chars[start:start+64]
         x=batch(group,dev)
-        result=pen_detail.correct(x,net,detail)
+        unseen=getattr(net,'unseen',None)
+        protected = getattr(net,'protected',None)
+        if unseen and protected is None:
+            protected = net.adaptive['protected']
+        novel=[c not in protected for c in group] if unseen else []
+        if novel and all(novel):
+            result=pen_detail.correct(x,*unseen)
+        else:
+            result=pen_detail.correct(x,net,detail)
+            if any(novel):
+                ids=torch.tensor(novel,device=dev)
+                for dest,src in zip(result,pen_detail.correct(x[ids],*unseen)):
+                    dest[ids]=src
         tensors=[a.cpu().numpy() for a in result]
         for i,c in enumerate(group):
             paths.append(tuple(q[i,:len(shape(c))] for q in tensors))
+    if not unmodified and hasattr(net,'adaptive'):
+        import pen_style
+        generated = {}
+        adjusted = {}
+        if hasattr(net,'parts'):
+            import pen_nib
+            models, style = net.parts
+            if not refine and 'guard' in style:
+                style = dict(style, guard=None)
+            ids = [i for i,c in enumerate(chars) if c not in net.protected]
+            items = pen_nib.hybrid(models,[paths[i] for i in ids],[chars[i] for i in ids])
+            generated = {i:(item,style) for i,item in zip(ids,items)}
+            if style.get('guard'):
+                import pen_guard
+                # A template fallback can have a high image score even when
+                # its stems overlap. Check the actual path, never proxy paths
+                # for skeleton traces. Keep the normal inference batch intact.
+                repair = {}
+                for i,c in enumerate(chars):
+                    if i in generated or c in net.adaptive.get('traces',{}):
+                        continue
+                    item = pen_style.resolve(net.adaptive,c,paths[i])
+                    if pen_guard.collapsed(c,item[0],style['guard']):
+                        repair[i] = item
+                for i,(p,_) in zip(repair,pen_nib.paths(models,[chars[i] for i in repair])):
+                    path, pressure = repair[i]
+                    adjusted[i] = pen_guard.recover(chars[i],path,p,style['guard']), pressure
+        if hasattr(net,'pencil') and not return_paths:
+            output=[]
+            for i,c in enumerate(chars):
+                if c in net.pencil.records or c in net.pencil.variants:
+                    output.append(net.pencil.render(c,None,rng))
+                elif i in generated:
+                    points,_=pen_nib.shape(c,*generated[i])
+                    output.append(net.pencil.render(c,points,rng))
+                else:
+                    output.extend(pen_style.apply(net.adaptive,[c],[paths[i]],rng,False))
+            return output
+        return pen_style.apply(net.adaptive,chars,paths,rng,return_paths,generated,adjusted)
     if return_paths:
         return paths
     return [draw(*args,rng=rng) for args in paths]

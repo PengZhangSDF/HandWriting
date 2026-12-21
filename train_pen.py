@@ -12,18 +12,43 @@ import pen_detail
 import train_writer as t
 import profiles
 
+def balance(a):
+    # Compensate for weak exposures without changing the saved reference.
+    ink=a[a>40]
+    if not len(ink):
+        return a
+    peak=np.percentile(ink,90)
+    if peak>=180:
+        return a
+    return np.clip(a.astype(np.float32)*min(2.,230/peak),0,255).round().astype('uint8')
+
+
+def ruled(a):
+    y,x=np.nonzero(a>90)
+    if not len(x):
+        return True
+    crop=a[y.min():y.max()+1,x.min():x.max()+1]>90
+    h,w=crop.shape
+    # A straight baseline across a note crop, separated from the ink.
+    return (h>22 and w>=36 and crop[-6:].mean(1).max()>.84
+            and crop[-16:-4].mean(1).min()<.065)
+
+
 def corpus(pairs,new,hold):
-    clean=sorted(new-set(hold))
-    personal=[(c,pairs[c][0]) for c in clean]
+    clean=sorted((new-set(hold)) & pm.medians().keys())
+    personal=[(c,balance(pairs[c][0])) for c in clean]
     # Photos of notebook lines and template cells have different ink widths.
     # Reduce excess ink from camera thresholding before joint training.
-    notes=[(c,a) for c,items in pairs.items() if c not in new and c not in hold and c in pm.medians() for a in items]
+    notes=[(c,a) for c,items in pairs.items() if c not in hold and c in pm.medians()
+           for a in items[int(c in new):]]
     for path in sorted((profiles.current.practice/'notes').glob('*.png')):
         c=chr(int(path.stem.split('-')[0],16))
-        if c in hold or c not in pm.medians():
+        if c in hold or c in new or c not in pm.medians():
             continue
         with Image.open(path) as tile:
             notes.append((c,n.normalize(tile)))
+    if clean:
+        notes=[(c,a) for c,a in notes if not ruled(a)]
     for c,a in notes:
         b=cv2.erode(a,np.ones((3,3),'uint8'))
         personal.append((c,cv2.addWeighted(a,.41,b,.59,0)))

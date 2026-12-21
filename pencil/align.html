@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{profile}} · 字界复核</title>
+  <link rel="stylesheet" href="/align.css">
+  <script src="/align.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>{{profile}} · 字界复核</h1>
+    <div id="summary">读取句子…</div>
+  </header>
+  <main>
+    <div class="toolbar">
+      <select id="lineSelect" aria-label="选择句子"></select>
+      <button id="nextLine" type="button" disabled>下一句</button>
+      <button id="prevBoundary" type="button" title="上一字界">上一个字界</button>
+      <button id="nextBoundary" type="button" title="下一个字界">下一个字界</button>
+      <button id="undoBoundary" type="button" class="danger" title="清除当前字界">撤销字界</button>
+      <button id="zoomOut" type="button" title="缩小画布">−</button>
+      <button id="zoomIn" type="button" title="放大画布">+</button>
+    </div>
+    <div id="prompt"></div>
+    <div id="glyphs" aria-label="句中汉字"></div>
+    <div id="activeBoundary"></div>
+    <section id="candidatePanel" aria-label="字界候选位置">
+      <div class="candidate-heading"><strong>位置对照</strong><span class="small">建议只作草稿参考</span></div>
+      <div id="boundaryCandidates"></div>
+    </section>
+    <div id="stage"><div id="paper"><canvas id="ink" tabindex="0" aria-label="笔迹轨迹，点选下一字的首个采样点"></canvas></div></div>
+    <div class="point-tools">
+      <span class="small" id="pointLabel">点 0 / 0</span>
+      <input id="pointCursor" type="range" min="1" max="1" value="1" aria-label="字界采样点位置">
+      <span class="small" id="pointTime"></span>
+    </div>
+    <div id="sampleMetrics" class="small" aria-live="polite"></div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <div class="footer">
+      <button id="saveDraft" type="button">保存草稿</button>
+      <button id="saveReviewed" type="button" class="command">复核完成</button>
+      <span class="spacer"></span>
+    </div>
+  </main>
+</body>
+</html>
