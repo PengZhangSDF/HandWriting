@@ -14,7 +14,7 @@ from dataclasses import replace
 
 from PIL import Image,ImageDraw,ImageOps,ImageColor
 from PySide6.QtCore import Qt,Signal,QObject,QTimer,QSize,QUrl,QSaveFile,QIODevice,QSettings
-from PySide6.QtGui import QFont,QTextCursor,QKeySequence,QShortcut,QTextDocument,QTextCharFormat,QColor
+from PySide6.QtGui import QDesktopServices,QFont,QTextCursor,QKeySequence,QShortcut,QTextDocument,QTextCharFormat,QColor
 from PySide6.QtWidgets import (QApplication,QWidget,QMainWindow,QFrame,QStackedWidget,
     QComboBox,QLineEdit,QTextBrowser,QTextEdit,QPlainTextEdit,QSlider,QProgressBar,QScrollArea,QGridLayout,
     QInputDialog,QMessageBox,QFileDialog,QDialog,QCheckBox,QSpinBox,QColorDialog,QSizePolicy,QLabel)
@@ -25,7 +25,7 @@ import ink_ai as ai
 import ink_access as access
 import ink_tools as tools
 import ink_training as training
-from ink_labels import model_label, training_message
+from ink_labels import MODEL_NAME, MODEL_NAME_EN, model_label, training_message
 from ink_tablet import TabletPanel
 import sheets,code_sheet
 from ink_widgets import (layout,label,row,button,card,icon,STYLE,Landscape,Drop,Picture,ReviewDialog,pixmap,GuideGlow)
@@ -47,7 +47,7 @@ MODEL_GUIDE=profiles.BASE/'模型说明.md'
 GUIDE_PAGE=4
 
 TITLES=[
-    ('训练笔迹','导入书写样本，推荐使用第27代自研动态模型。','train'),
+    ('训练笔迹','推荐使用 '+model_label(training.TARGETS['ink27-ipad']),'train'),
     ('展示与测试','试写一段文字，调整笔触、间距和纸张。','view'),
     ('运用字体','描述需求，交给 AI 读取资料、排版和导出。','ai'),
     ('AI 设置','连接支持图片理解的 OpenAI 兼容模型。','settings'),
@@ -131,7 +131,6 @@ class Studio(QMainWindow):
         self.ink_source=QComboBox()
         self.ink_source.setObjectName('writer')
         self.ink_source.setStyleSheet('font-size:13px;')
-        self.ink_source.setToolTip('切换当前档案的参考笔迹，英数沿用原模型')
         self.ink_source.activated.connect(self.switch_ink)
         rail.addWidget(self.ink_source)
         self.locked.append(self.ink_source)
@@ -202,10 +201,18 @@ class Studio(QMainWindow):
         panel.addWidget(rule)
         self.guide=QTextBrowser()
         self.guide.setStyleSheet('border:0;background:white;font-size:16px;padding:8px;')
-        self.guide.setOpenExternalLinks(True)
+        self.guide.setOpenLinks(False)
+        self.guide.anchorClicked.connect(self.open_guide_link)
         self.guide.document().setBaseUrl(QUrl.fromLocalFile(str(MODEL_GUIDE)))
         self.guide.setPlaceholderText('点击「定位文件」，打开「模型说明.md」开始编写。')
         panel.addWidget(self.guide,1)
+
+    def open_guide_link(self,url):
+        base=QUrl.fromLocalFile(str(MODEL_GUIDE))
+        if base.resolved(url)==base.resolved(QUrl('pencil/devices.html')):
+            self.tablet.open_devices()
+        elif url.scheme()=='https':
+            QDesktopServices.openUrl(url)
 
     def update_guide_button(self):
         key='modelGuideSeen/'+profiles.current.id
@@ -371,8 +378,13 @@ class Studio(QMainWindow):
         self.writer.setToolTip(p.name)
         source=ink_modes.current(p)
         self.ink_source.clear()
-        for key,name in ink_modes.choices(p).items():
-            self.ink_source.addItem(model_label(name),key)
+        choices=ink_modes.choices(p)
+        for key,name in choices.items():
+            self.ink_source.addItem(model_label(name,compact=True),key)
+            self.ink_source.setItemData(self.ink_source.count()-1,model_label(name),Qt.ToolTipRole)
+        current=model_label(choices.get(source,''))
+        self.ink_caption.setText('汉字模型  /  '+MODEL_NAME_EN if current.startswith(MODEL_NAME) else '汉字模型')
+        self.ink_source.setToolTip(current+'\n切换当前档案的参考笔迹，英数沿用原模型')
         self.ink_caption.setVisible(source is not None)
         self.ink_source.setVisible(source is not None)
         self.ink_source.setCurrentIndex(self.ink_source.findData(source))
@@ -397,18 +409,27 @@ class Studio(QMainWindow):
         self.missing.setToolTip(inv['missing'])
         import latin_sheet
         pr,ph,ir,ih,ig=latin_sheet.coverage(p)
-        self.flow_coverage.setText(f'英数连写（参考 / 留出）   纸笔 {pr} / {ph}   ·   iPad {ir} / {ih}   ·   单字 {ig}')
+        self.flow_coverage.setText(f'英数连写（参考 / 留出）   纸笔 {pr} / {ph}   ·   平板 {ir} / {ih}   ·   单字 {ig}')
         self.online.setText('AI 已验证' if self.config.vision else '配置 AI')
         assisted=self.config.assist
         self.export_button.setText('导出模型 · AI 写说明' if assisted else '本地导出模型')
-        self.notice(self.assist_state,assisted,'AI 识图  ·  将整页图片发送给 AI。普通笔记还会分块发送原分辨率局部图、单字图，多轮复核可能产生费用。',
-                    '本地切分  ·  图片不上传。可在 AI 设置开启笔记识别。')
+        self.update_note_mode()
         self.notice(self.export_notice,assisted,'AI 辅助导出  ·  发送指标生成说明，权重在本机打包。',
                     '本地导出  ·  打包权重、指标和说明，不调用 AI。')
         if source:
             self.export_notice.setText(self.export_notice.text()+' 包内含个人笔迹数据，需搭配本机共享模型。')
         self.training_mode_changed()
         self.show_scope()
+
+    def update_note_mode(self,*_):
+        self.note_mode.setEnabled(self.config.assist and not self.running)
+        if self.note_mode.currentData():
+            from note_fine import MAX_CALLS
+            tip=f'精细识别  ·  AI 会接收整页、局部原图、切分图和单字图。普通笔记每页最多请求 {MAX_CALLS} 次，耗时和费用会增加。'
+        else:
+            tip='快速识别  ·  将整页图片发送给 AI。普通笔记还会分块发送局部图和单字图，多轮复核可能产生费用。'
+        self.notice(self.assist_state,self.config.assist,tip,
+                    '本地切分  ·  图片不上传。可在 AI 设置开启笔记识别。')
 
     def selected_models(self):
         return tuple(key for key,box in self.model_checks.items() if box.isChecked())
@@ -424,7 +445,7 @@ class Studio(QMainWindow):
             self.train_button.setText(f'开始训练  ·  已选 {len(chosen)} 项' if chosen else '请勾选模型')
             self.notice(self.train_notice,self.config.assist and '英数' in chosen,
                         '汉字在本机训练。英数会向 AI 发送统计和指标，用于建议参数与解读结果。',
-                        '本地训练  ·  第24代和第27代自研模型至少需 4 个汉字，SDT 需 2 个。英数需集齐 100 个字符。')
+                        f'本地训练  ·  {MODEL_NAME} 至少需 4 个汉字，SDT 需 2 个。英数需集齐 100 个字符。')
         else:
             self.train_button.setText('开始留出验证' if mode=='验证' else '开始旧版训练')
             self.notice(self.train_notice,self.config.assist,
@@ -510,7 +531,16 @@ class Studio(QMainWindow):
         label(head,'导入训练图片','heading',stretch=1)
         self.pending_button=self.action(head,'待核对',self.resume_review,'check','link')
         self.action(head,'手动框选笔记',lambda:self.legacy(True),'pen','link')
-        self.assist_state=label(uploads,'','aiNotice',True)
+        mode_bar=row(uploads,gap=8)
+        self.note_mode=QComboBox()
+        self.note_mode.addItem('快速识别',False)
+        self.note_mode.addItem('精细识别',True)
+        self.note_mode.setAccessibleName('普通笔记识别模式')
+        self.note_mode.setToolTip('仅用于开启 AI 辅助后的普通笔记。精细识别会分区查漏，放大原行核对切线，再复查疑难字。标准表格不受影响。')
+        self.note_mode.currentIndexChanged.connect(self.update_note_mode)
+        mode_bar.addWidget(self.note_mode)
+        self.locked.append(self.note_mode)
+        self.assist_state=label(mode_bar,'','aiNotice',True,stretch=1)
         self.drop=Drop()
         uploads.addWidget(self.drop,1)
         self.drop.clicked.connect(self.pick_images)
@@ -564,12 +594,15 @@ class Studio(QMainWindow):
         grid.setVerticalSpacing(6)
         self.model_checks={}
         for i,key in enumerate(('ipad','ink27-ipad','sdt-ipad','photo','ink27-photo','sdt-photo','英数')):
-            box=QCheckBox(model_label(training.TARGETS[key]))
+            name=training.TARGETS[key]
+            box=QCheckBox(model_label(name,compact=True))
+            box.setAccessibleName(model_label(name))
             if key=='ink27-ipad':
                 box.setStyleSheet('QCheckBox:enabled {color:#116f62;font-weight:600;}')
-            box.setToolTip('使用英数表或 iPad 单字图片' if key=='英数' else
-                           '使用 iPad 单字和已复核整句的轨迹与压感' if key.endswith('ipad') else
-                           '使用单字照片和静态参考，只有 iPad 样本时使用笔迹图片')
+            hint=('使用英数表或平板单字图片' if key=='英数' else
+                  '使用平板单字和已复核整句的轨迹与压感' if key.endswith('ipad') else
+                  '使用单字照片和静态参考，只有平板样本时使用笔迹图片')
+            box.setToolTip(model_label(name)+'\n'+hint)
             box.setChecked(key in training.DEFAULT_TARGETS)
             box.toggled.connect(self.training_mode_changed)
             self.model_checks[key]=box
@@ -579,7 +612,7 @@ class Studio(QMainWindow):
                 grid.addWidget(box,i%3,i//3)
         right.addWidget(self.options)
         self.locked.append(self.options)
-        self.sdt_custom=QCheckBox('另选汉字照片目录或 iPad 单字清单')
+        self.sdt_custom=QCheckBox('另选汉字照片目录或平板单字清单')
         right.addWidget(self.sdt_custom)
         self.locked.append(self.sdt_custom)
         self.mode.currentIndexChanged.connect(self.training_mode_changed)
@@ -679,7 +712,8 @@ class Studio(QMainWindow):
             self.review_samples(batch,path.name)
             self.next_image()
         scope=self.task_access()
-        self.launch('读取 '+path.name,lambda p,c:training.analyse(path,self.config,p,c,access=scope),review)
+        fine=self.config.assist and self.note_mode.currentData()
+        self.launch('读取 '+path.name,lambda p,c:training.analyse(path,self.config,p,c,access=scope,fine=fine),review)
 
     def start_training(self):
         mode=self.mode.currentData()
@@ -691,7 +725,7 @@ class Studio(QMainWindow):
             for kind in ('photo','ipad'):
                 if any(k.endswith(kind) for k in chosen):
                     path=(QFileDialog.getExistingDirectory(self,'选择标注单字的 PNG 目录') if kind=='photo'
-                          else QFileDialog.getOpenFileName(self,'选择 iPad 单字清单','','JSON (*.json)')[0])
+                          else QFileDialog.getOpenFileName(self,'选择平板单字清单','','JSON (*.json)')[0])
                     if not path:
                         return
                     sources[kind]=path
@@ -702,7 +736,7 @@ class Studio(QMainWindow):
             self.picture.show_image(None)
             if mode=='selected':
                 done,failed=result
-                msg='已完成 '+ '、'.join(self.model_checks[k].text() for k in done) if done else '没有模型更新'
+                msg='已完成 '+ '、'.join(model_label(training.TARGETS[k]) for k in done) if done else '没有模型更新'
                 if self.test_text.toPlainText()==sample:
                     self.test_text.setPlainText(self.sample())
                 if failed:

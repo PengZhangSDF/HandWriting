@@ -11,10 +11,36 @@ MANIFEST = Path(__file__).with_name("shared_models.sha256")
 STORE = ROOT / "shared_models"
 
 
+# Local data is never a distributable asset, even if accidentally listed
+# in the model manifest. These digests also pin the local import format.
+CASIA = {
+    "train/data.mdb": "3ad97c3a4c38bd0b84511e09c16781fee42db5aa6b322c43a4d09abb5df922b9",
+    "record-index.npz": "c95817801410d386930e1627059bb2135b90ed0381b11260c3729cf5836617be",
+}
+RUNTIME_FILES = {
+    "active-ink.json", "ink24/native-scale.json", "ink24/public-split.json",
+    "ink24/sha256.json", "ink24/universal.pt", "ink27/sha256.json",
+    "ink27/stroke26/release.json", "ink27/stroke27/release.json",
+    "sdt-zh/content.npz", "sdt-zh/generator.pth", "sdt-zh/sha256.json",
+    *("ink27/stroke26/" + stem + ".pt" for stem in (
+        "anchor-stats", "arc-stats", "atlas", "fragments", "junction", "local",
+        "passages", "population", "ribbon", "sequence", "utility", "warp")),
+    *("ink27/stroke27/" + stem + ".pt" for stem in (
+        "bend", "conditional", "field", "gesture", "habit-stats", "habit",
+        "map-stats", "pieces", "visual")),
+}
+
+
 def entries():
+    seen = set()
     for line in MANIFEST.read_text("utf8").splitlines():
         digest, name = line.split("  ")
+        if name not in RUNTIME_FILES or name in seen or digest in CASIA.values():
+            raise ValueError(f"拒绝未授权或重复的模型包条目。{name}")
+        seen.add(name)
         yield name, digest
+    if seen != RUNTIME_FILES:
+        raise ValueError("共享模型清单不完整。")
 
 
 def transfer(source, dest, expected, name):
@@ -87,4 +113,6 @@ if __name__ == "__main__":
             verify(args.source)
     except (OSError, ValueError, BadZipFile) as exc:
         parser.exit(1, f"{exc}\n")
-    print(f"共享模型校验通过，共 {len(dict(entries()))} 个文件。")
+    print(f"共享模型校验通过，共 {len(dict(entries()))} 个文件，不含 CASIA 数据库。")
+    if not args.pack:
+        print("SDT 可单独使用。墨忆 24、27 另需本机数据，请按「模型说明」运行 python -m tools.casia。")

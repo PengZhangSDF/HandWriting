@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>纸上 · 笔迹采集</title>
 <link rel="stylesheet" href="style.css">
+<script defer src="pen.js"></script>
 <script defer src="app.js"></script>
 <script defer src="flow.js"></script>
 </head>
@@ -35,6 +36,7 @@
     </div>
     <label>笔宽 <input type="range" id="size" min="1" max="14" step=".5" value="5"><output id="sizeText">5 px</output></label>
     <div class="grow"></div>
+    <a class="devices" href="devices.html" target="_blank" rel="noopener noreferrer">试笔与支持列表</a>
     <button id="grid" aria-pressed="true">点阵</button>
     <button id="undo" disabled>↶ 撤销</button>
     <button id="redo" disabled>↷ 重做</button>
@@ -44,12 +46,12 @@
     <canvas id="paper" class="dots" aria-label="书写区"></canvas>
     <div id="hint">
       <svg viewBox="0 0 160 45"><path d="M3 35 Q45 -3 60 9 C76 22 20 57 76 30 S94 28 105 28 Q116 28 130 21 T156 22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-      <strong>用 Apple Pencil 在此书写</strong>
+      <strong>用压感笔在此书写</strong>
       <small>试着从轻到重画一条线，观察下方压感变化</small>
     </div>
   </section>
   <footer>
-    <div class="signal"><span id="tool">等待 Apple Pencil</span><canvas id="graph"></canvas></div>
+    <div class="signal"><span id="tool">等待压感笔</span><canvas id="graph"></canvas></div>
     <div><span>压力</span><b id="pressure">—</b></div>
     <div><span>笔宽</span><b id="width">—</b></div>
     <div><span>仰角</span><b id="angle">—</b></div>
@@ -76,6 +78,7 @@
   <div class="lineInfo">
     <span id="tip">从左到右，写完上行接下行。落笔到下一格即保存上一字。</span>
     <span class="grow"></span>
+    <a class="devices" href="devices.html" target="_blank" rel="noopener noreferrer">试笔与支持列表</a>
     <label id="sizeLabel">格宽<select id="cellSize"><option value="132">小</option><option value="180" selected>中</option><option value="228">大</option></select></label>
     <label>笔宽<input type="range" id="penSize" min="1" max="14" step=".5" value="5"></label>
   </div>
@@ -85,7 +88,7 @@
     <p>请等右上角显示全部句子已存到电脑，再关闭页面。</p>
   </section>
   <div class="bar bottom">
-    <span id="stats">等待 Apple Pencil</span>
+    <span id="stats">等待压感笔</span>
     <span class="grow"></span>
     <button id="undoPen">↶ 撤销一笔</button>
     <button id="restartChar">重写本字</button>

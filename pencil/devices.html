@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>试笔与支持列表 · 纸上</title>
+<link rel="stylesheet" href="devices.css">
+<script defer src="pen.js"></script>
+<script defer src="devices.js"></script>
+</head>
+<body>
+<main>
+  <header><strong>纸上 · 平板录入</strong><a href="#list">查看支持列表 ↓</a></header>
+  <section class="test" aria-labelledby="testTitle">
+    <h1 id="testTitle">试一试笔压</h1>
+    <p>用笔尖在下方从轻到重画一条长线，再抬笔。每次落笔重新检测。试笔只在本页显示，不保存、不上传。</p>
+    <div class="paper">
+      <canvas id="trial" aria-label="试笔区"></canvas>
+      <span id="guide">轻　→　重</span>
+    </div>
+    <div class="readout"><strong id="verdict" role="status">等待压感笔</strong><span id="reading"></span></div>
+    <p id="advice">请在实际书写的平板和浏览器上测试。试笔后关闭此页，回到录入页。</p>
+    <noscript>请启用 JavaScript 后试笔。</noscript>
+  </section>
+
+  <section id="list" aria-labelledby="listTitle">
+    <div class="heading">
+      <h2 id="listTitle">笔与平板支持列表</h2>
+      <input type="search" id="filter" aria-label="筛选支持列表" placeholder="搜索品牌、笔或平板">
+    </div>
+    <p>以下组合已核对厂商资料，支持按网页接口接入，尚未逐款真机验证。请先试笔，再录入一个汉字，确认出现「电脑已存」。未列出的压感笔也可以试用。</p>
+    <p class="warning"><b>不支持动态采集</b>　<a href="https://www.apple.com.cn/apple-pencil/">Apple Pencil (USB-C)</a> 没有压力感应。普通电容笔、手指、鼠标，以及只上报触摸或恒定压力的浏览器也无法采集动态笔迹。</p>
+    <table>
+      <thead><tr><th>手写笔</th><th>可搭配的平板</th><th>建议浏览器</th><th>官方资料</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">苹果 Apple Pencil Pro</th>
+          <td>iPad Pro 11 / 13 英寸（M4、M5），iPad Air 11 / 13 英寸（M2、M3、M4），iPad mini（A17 Pro、A20 Pro）。需 iPadOS 17.5 或更高版本。</td>
+          <td>Safari</td><td><a href="https://support.apple.com/zh-cn/108937">机型</a> <a href="https://www.apple.com.cn/apple-pencil/">压感</a></td></tr>
+        <tr><th scope="row">苹果 Apple Pencil 第 2 代</th>
+          <td>iPad Pro 11 英寸第 1–4 代、12.9 英寸第 3–6 代，iPad Air 第 4、5 代，iPad mini 第 6 代。</td>
+          <td>Safari</td><td><a href="https://support.apple.com/zh-cn/108937">机型</a></td></tr>
+        <tr><th scope="row">苹果 Apple Pencil 第 1 代</th>
+          <td>iPad 第 6–10 代、iPad (A16)，iPad mini 第 5 代，iPad Air 第 3 代，iPad Pro 9.7 / 10.5 英寸、12.9 英寸第 1、2 代。第 10 代和 A16 配对需转换器。</td>
+          <td>Safari</td><td><a href="https://support.apple.com/zh-cn/108937">机型</a></td></tr>
+        <tr><th scope="row">三星 S Pen（EJ-PX710）</th>
+          <td>Galaxy Tab S9、S9+、S9 Ultra、S10+、S10 Ultra。</td>
+          <td>Chrome 或三星浏览器</td><td><a href="https://www.samsung.com/uk/mobile-accessories/galaxy-tab-s9-series-s-pen-black-ej-px710bbegeu/">笔规格</a></td></tr>
+        <tr><th scope="row">三星 随机附带的 S Pen</th>
+          <td>Galaxy Tab S9 FE / S9 FE+、S10 FE / S10 FE+、S10 Lite、S11 / S11 Ultra。使用各机型原配笔，无需蓝牙遥控功能。</td>
+          <td>Chrome 或三星浏览器</td><td><a href="https://www.samsung.com/us/support/answer/ANS10003226/">笔型</a> <a href="https://www.samsung.com/us/tablets/galaxy-tab-s11/">S11</a></td></tr>
+        <tr><th scope="row">三星 S Pen Pro、S Pen Creator Edition</th>
+          <td>Galaxy Tab S6，S7 / S7+ / S7 FE，S8 / S8+ / S8 Ultra，S9 / S9+ / S9 Ultra / S9 FE / S9 FE+，S10+ / S10 Ultra / S10 FE / S10 FE+ / S10 Lite，S11 / S11 Ultra。使用平板书写模式。</td>
+          <td>Chrome 或三星浏览器</td><td><a href="https://www.samsung.com/us/support/answer/ANS10003226/">兼容表</a></td></tr>
+        <tr><th scope="row">华为 M-Pencil 第二代</th>
+          <td>MatePad 11（DBY / 2023 款 DBR）、MatePad Air（DBY2）、MatePad Pro 11 英寸（2022、2024）、12.6 英寸（2021、2022）。请核对笔型号 CD54 / CD54-L。</td>
+          <td>华为浏览器</td><td><a href="https://consumer.huawei.com/cn/support/content/zh-cn00737675/">机型</a></td></tr>
+        <tr><th scope="row">华为 M-Pencil 第三代</th>
+          <td>MatePad Pro 11 英寸（2022、2024）、12.2 英寸（2024、2025）、13.2 英寸（2023、2025），MatePad Air 12 英寸（2024、2025），MatePad 11.5 S（SLG / TGR / DMG）。其他型号请核对系统和充电器要求。</td>
+          <td>华为浏览器</td><td><a href="https://consumer.huawei.com/cn/support/content/zh-cn00737675/">机型</a> <a href="https://consumer.huawei.com/cn/accessories/m-pencil-3rd-generation/">压感</a></td></tr>
+        <tr><th scope="row">华为 M-Pencil Pro</th>
+          <td>MatePad Pro 12.2 英寸（2025，MRDI）、MatePad Air 12 英寸（2025，LRT）、MatePad Mini（MLR）、MatePad 11.5 S（SLG）。部分旧款需先升级 HarmonyOS。</td>
+          <td>华为浏览器</td><td><a href="https://consumer.huawei.com/cn/support/content/zh-cn00737675/">机型</a> <a href="https://consumer.huawei.com/cn/accessories/m-pencil-pro/">压感</a></td></tr>
+        <tr><th scope="row">小米焦点触控笔 Xiaomi Focus Pen</th>
+          <td>小米平板 Xiaomi Pad 6S Pro 12.4、Pad 7、Pad 7 Pro。</td>
+          <td>Chrome</td><td><a href="https://www.mi.com/global/product/xiaomi-focus-pen/">笔规格</a></td></tr>
+        <tr><th scope="row">小米焦点触控笔 Pro · Xiaomi Focus Pen Pro</th>
+          <td>小米平板 Xiaomi Pad 6S Pro 12.4、Pad 7 系列、Pad 8 系列。</td>
+          <td>Chrome</td><td><a href="https://www.mi.com/global/product/xiaomi-focus-pen-pro/">笔规格</a></td></tr>
+        <tr><th scope="row">小米灵感触控笔第二代 Xiaomi Smart Pen (2nd generation)</th>
+          <td>小米平板 Xiaomi Pad 5 系列、Pad 6。</td>
+          <td>Chrome</td><td><a href="https://www.mi.com/global/product/xiaomi-smart-pen-2nd-generation/">笔规格</a></td></tr>
+        <tr><th scope="row">红米 Redmi Smart Pen</th>
+          <td>Redmi Pad Pro、REDMI Pad 2。</td>
+          <td>Chrome</td><td><a href="https://www.mi.com/global/product/redmi-pad-pro/">Pro</a> <a href="https://www.mi.com/global/product/redmi-pad-2/">Pad 2</a> <a href="https://www.mi.com/global/product/redmi-smart-pen/">压感</a></td></tr>
+        <tr><th scope="row">荣耀 Magic-Pencil 3</th>
+          <td>荣耀 MagicPad 2、MagicPad 3、荣耀平板 V9。</td>
+          <td>Chrome</td><td><a href="https://www.honor.com/cn/tablets/honor-magicpad-2/">2</a> <a href="https://www.honor.com/cn/tablets/honor-magicpad-3/">3</a> <a href="https://www.honor.com/cn/tablets/honor-pad-v9/">V9</a> <a href="https://www.honor.com/cn/accessories/honor-magic-pencil-3/">压感</a></td></tr>
+        <tr><th scope="row">OPPO Pencil</th>
+          <td>OPPO Pad、OPPO Pad 2。</td>
+          <td>Chrome</td><td><a href="https://www.oppo.com/cn/accessories/oppo-pencil/">笔规格</a></td></tr>
+        <tr><th scope="row">联想 Lenovo Tab Pen Plus</th>
+          <td>Lenovo Tab P12。不同地区的包装配件可能不同。</td>
+          <td>Chrome</td><td><a href="https://psref.lenovo.com/syspool/Sys/PDF/Lenovo_Tablets/Tab_P12/Tab_P12_Spec.pdf">规格书</a></td></tr>
+        <tr><th scope="row">微软 Surface Slim Pen 2（第 2 版）</th>
+          <td>Surface Pro X、Pro 8、Pro 9、Pro 10 商用版、Pro 第 11、12 版，Surface Pro 12 英寸第 1、2 版。</td>
+          <td>Edge 或 Chrome</td><td><a href="https://support.microsoft.com/zh-cn/surface/accessories/pen/surface-pen-compatibility-and-features">兼容表</a></td></tr>
+        <tr><th scope="row">微软 Surface Pen（无笔夹）</th>
+          <td>Surface Pro 第 5 代、Pro 6、Pro 7、Pro 7+，Surface Go、Go 2、Go 3、Go 4。</td>
+          <td>Edge 或 Chrome</td><td><a href="https://support.microsoft.com/zh-cn/surface/accessories/pen/surface-pen-compatibility-and-features">兼容表</a></td></tr>
+        <tr><th scope="row">Wacom Pro Pen 3</th>
+          <td>Wacom MovinkPad 11、MovinkPad Pro 14。</td>
+          <td>Chrome</td><td><a href="https://www.wacom.com/en-us/products/wacom-movinkpad-11">11</a> <a href="https://www.wacom.com/en-us/products/wacom-movinkpad-pro-14">Pro 14</a></td></tr>
+        <tr><th scope="row">XPPen X3 Pro Slim Stylus</th>
+          <td>XPPen Magic Drawing Pad。</td>
+          <td>Chrome</td><td><a href="https://www.xp-pen.com/product/standalone-magic-drawing-pad.html">平板规格</a></td></tr>
+      </tbody>
+    </table>
+    <p id="noMatch" hidden>未找到匹配的组合。可清空搜索框查看全部，或在上方直接试笔。</p>
+  </section>
+  <footer>
+    <p>资料核对于 2026 年 12 月 21 日。平板型号、地区版本和笔代际须相符。建议使用最新版浏览器，避开扫码应用内置的网页窗口。硬件标称的压感级数、倾斜和悬停能力可能不会全部传给网页。</p>
+    <p>网页依据 <a href="https://developer.mozilla.org/en-US/docs/Web/API/PointerEvent/pointerType">笔输入类型</a> 和 <a href="https://developer.mozilla.org/en-US/docs/Web/API/PointerEvent/pressure">接触压力</a> 判断。iPadOS 还可通过触控笔事件采样。试笔只检查当前输入，正式录入还需要浏览器存储和电脑连接。</p>
+    <a href="#testTitle">返回试笔 ↑</a>
+  </footer>
+</main>
+</body>
+</html>

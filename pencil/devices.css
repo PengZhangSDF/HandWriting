@@ -1,0 +1,47 @@
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+:root {font:16px/1.6 -apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;color:#203633;background:#f0f3ef}
+body {margin:0}
+main {max-width:980px;margin:auto;padding:20px clamp(14px,4vw,36px) 48px}
+header,.heading,.readout {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 16px}
+header {padding:0 2px 16px;color:#126556}
+a {color:#11685b;text-underline-offset:4px}
+h1,h2 {font-size:22px;line-height:1.35;margin:0}
+p {font-size:14px;color:#536960;margin:8px 0 16px}
+.test {background:white;border:1px solid #dce4df;border-radius:20px;padding:clamp(14px,3vw,26px)}
+.paper {position:relative;background:#fffefa radial-gradient(#d5dcd5 1px,transparent 1.2px) center/22px 22px;
+  border:1px solid #b3c9bf;overflow:hidden;border-radius:12px}
+#trial {display:block;width:100%;height:clamp(135px,24vh,240px);touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+#guide {position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;color:#647a71;font-size:19px}
+.readout {margin-top:14px}
+#reading {font-variant-numeric:tabular-nums;font-size:14px}
+#verdict[data-state=ok] {color:#126556}
+#verdict[data-state=issue],.warning,.warning a {color:#934316}
+#advice {margin:4px 0 0}
+#list {margin-top:24px;padding-top:6px}
+#filter {min-width:0;max-width:100%;font:inherit;border:1px solid #b3c9bf;border-radius:9px;background:white;padding:7px 12px}
+.warning {background:#fff5e5;padding:11px 15px;border-radius:10px}
+table {width:100%;border-spacing:0;border:1px solid #dce4df;border-radius:14px;overflow:hidden;background:white;
+  font-size:14px;overflow-wrap:anywhere}
+th,td {text-align:left;vertical-align:top;padding:14px}
+thead {background:#dcebe3;color:#235447}
+thead th:first-child {width:24%}
+thead th:nth-child(3),thead th:last-child {width:15%}
+tbody tr+tr>* {border-top:1px solid #e4e9e4}
+td a {display:inline-block;margin:0 5px 5px 0}
+footer {margin-top:22px}
+@media(max-width:680px) {
+  header {font-size:14px}
+  .heading {gap:12px}
+  #filter {width:100%}
+  table,tbody,tr,th,td {display:block}
+  thead {display:none}
+  tbody tr {padding:15px}
+  tbody tr+tr {border-top:1px solid #dce4df}
+  tbody tr+tr>*,th,td {padding:0;border:0}
+  th {font-size:16px}
+  td {margin-top:5px}
+  td:nth-child(3)::before {content:"建议使用 "}
+  td:last-child::before {content:"官方资料　";color:#536960}
+  td a {margin-right:12px}
+}

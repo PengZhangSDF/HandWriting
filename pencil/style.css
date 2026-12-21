@@ -112,6 +112,8 @@ p {line-height:1.6;overflow-wrap:anywhere}
 .downloads {gap:5px}
 .downloads button {flex:1;font-size:14px;padding:0 6px}
 a {color:var(--green)}
+a.devices {display:inline-flex;align-items:center;min-height:40px;padding:0 6px;font-size:14px;white-space:nowrap;text-underline-offset:4px}
+@media(max-width:850px){nav {flex-wrap:wrap}.lineInfo {padding:3px 0}a.devices {font-size:13px}}
 hr {border:0;border-bottom:1px solid #dee2db;margin:20px 0}
 @media (max-width:850px) {
  header {gap:5px;padding:9px 12px}

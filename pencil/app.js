@@ -5,9 +5,6 @@ const statusText = text => $("status").textContent = text;
 let doc, active, pointer, box, ink = "#1c2a38", redo = [], playing = false, frame;
 let db, revision = 0, total = 0, origin, writing = 0;
 let task = null, guided = true, busy = false;
-const epoch = performance.timeOrigin || Date.now() - performance.now();
-const finite = n => Number.isFinite(n) ? n : null;
-
 // Keep IndexedDB pages unchanged. Compress only the JSON sent over the tunnel.
 async function uploadInk(path, page) {
   const json = JSON.stringify(page);
@@ -46,7 +43,7 @@ function newPage(data) {
   $("mode").textContent = guided ? "自由书写" : "逐字采集";
   $("fresh").textContent = guided ? "重写" : "新建";
   sheet.classList.toggle("guided",guided);
-  $("hint").querySelector("strong").textContent = guided ? "在这里自然写一个「"+task.text+"」" : "用 Apple Pencil 在此书写";
+  $("hint").querySelector("strong").textContent = guided ? "在这里自然写一个「"+task.text+"」" : "用压感笔在此书写";
   $("hint").querySelector("small").textContent = guided ? "按平时的大小书写，无需写满画布" : "试着从轻到重画一条线，观察下方压感变化";
   if (guided) {
     $("char").textContent = task.text;
@@ -55,12 +52,7 @@ function newPage(data) {
     $("message").textContent = "请写「"+task.text+"」，确认后自动保存到电脑";
   }
   doc = data || {
-    schema:"paperink/1", source:"webkit-pointer", created:new Date().toISOString(),
-    label:guided ? task.text : "", task:guided ? task : undefined,
-    epochMs:epoch, canvas:{width:sheet.clientWidth,height:sheet.clientHeight,unit:"css-px"},
-    device:{pixelRatio:devicePixelRatio,userAgent:navigator.userAgent,secureContext:isSecureContext,
-            coalesced:typeof PointerEvent !== "undefined" && "getCoalescedEvents" in PointerEvent.prototype},
-    strokes:[], hover:[]
+    ...webPage(sheet), label:guided ? task.text : "", task:guided ? task : undefined
   };
   origin = epoch - doc.epochMs;
   $("label").value = doc.label;
@@ -115,21 +107,6 @@ function bootstrap() {
 function draw(s,i) {
   paintPoint(ctx,s,i);
 }
-function paintPoint(ctx,s,i) {
-  const p = s.points[i], prev = s.points[i-1];
-  ctx.fillStyle = ctx.strokeStyle = s.ink;
-  if (prev) {
-    ctx.lineWidth = (p.width + prev.width)/2;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(prev.x,prev.y);
-    ctx.lineTo(p.x,p.y);
-    ctx.stroke();
-  }
-  ctx.beginPath();
-  ctx.arc(p.x,p.y,p.width/2,0,2*Math.PI);
-  ctx.fill();
-}
 function clear() { ctx.clearRect(0,0,doc.canvas.width,doc.canvas.height); }
 function redraw() {
   clear();
@@ -176,7 +153,7 @@ function meter(s) {
   g.lineWidth = 3;
   g.strokeStyle = "#bfcac3";
   g.beginPath();g.moveTo(0,51);g.lineTo(graph.width,51);g.stroke();
-  $("tool").textContent = !s ? "等待 Apple Pencil" : s.tool==="mouse" ? "鼠标预览 · 无压感" : "笔输入 · 压力曲线";
+  $("tool").textContent = !s ? "等待压感笔" : s.tool==="mouse" ? "鼠标预览 · 无压感" : "笔输入 · 压力曲线";
   if (s?.tool !== "pen") return;
   const start = Math.max(0,a.length-180);
   g.strokeStyle="#126556";
@@ -189,58 +166,8 @@ function meter(s) {
   if (!active && a.length > 6 && a.slice(0,-1).every(q => q.pressure === a[0].pressure))
     $("tool").textContent = "本笔未检测到压力变化";
 }
-// Preserve delivery order and rawTime. A batch may overlap the previous
-// move or contact. A zero interval has no measurable instantaneous speed.
-function timePoint(p, prev, last=prev) {
-  if (last && p.t<last.t) {
-    p.originalT ??= p.t;
-    p.t=last.t;
-  }
-  const dt=prev && p.t-prev.t;
-  p.speed=dt>0 ? 1000*Math.hypot(p.x-prev.x,p.y-prev.y)/dt : null;
-}
-function repairTimeline(page) {
-  let last;
-  for (const stroke of page.strokes) {
-    let prev;
-    for (const p of stroke.points) {
-      if (p.rawTime>=1e12 && p.t>=1e12 && Number.isFinite(page.epochMs)) {
-        p.originalT ??= p.t;
-        p.t=p.rawTime-page.epochMs;
-      }
-      timePoint(p,prev,last);
-      last=prev=p;
-    }
-  }
-}
-// Convert both timestamp formats to the same clock for contact tracking.
-function eventTime(e) {
-  const stamp=finite(e.timeStamp) ?? performance.now();
-  return stamp>=1e12 ? stamp-epoch : stamp;
-}
-function sample(e, phase, rect, tool, page=doc) {
-  const t = epoch-page.epochMs+eventTime(e);
-  const pen = tool === "pen";
-  return {
-    x:(e.clientX-rect.left)*page.canvas.width/rect.width,
-    y:(e.clientY-rect.top)*page.canvas.height/rect.height,
-    clientX:e.clientX,clientY:e.clientY,t,rawTime:e.timeStamp,phase,inputSource:e.inputSource||"pointer",
-    pressure:pen ? finite(e.pressure) : null,
-    tiltX:pen ? finite(e.tiltX) : null,tiltY:pen ? finite(e.tiltY) : null,
-    altitude:pen ? finite(e.altitudeAngle) : null,azimuth:pen ? finite(e.azimuthAngle) : null,
-    contactWidth:finite(e.width),contactHeight:finite(e.height),buttons:e.buttons
-  };
-}
 function append(e,phase,coalesced=false) {
-  const pts = active.points, prev = pts.at(-1);
-  const p = sample(e,phase,box,active.tool);
-  p.coalesced = coalesced;
-  // The OS normally reports zero pressure on release. Keep measured values intact.
-  p.width = phase==="up" && prev && !p.pressure ? prev.width :
-    active.baseWidth * (p.pressure == null ? .6 : .12+.88*Math.pow(p.pressure,.7));
-  timePoint(p,prev,prev ?? doc.strokes.at(-2)?.points.at(-1));
-  pts.push(p);
-  draw(active,pts.length-1);
+  appendInk(doc,box,ctx,e,phase,coalesced);
   total++;
 }
 function startSingle(e) {
@@ -261,14 +188,12 @@ function moveSingle(e) {
   if (!doc || busy || playing) return;
   if (!active) {
     if (e.pointerType==="pen" && e.buttons===0) {
-      doc.hover.push(sample(e,"hover",paper.getBoundingClientRect(),"pen"));
+      doc.hover.push(sample(e,"hover",paper.getBoundingClientRect(),"pen",doc));
     }
     return;
   }
   if (pointer!==e.pointerId) return;
-  const batch = e.getCoalescedEvents?.() || [];
-  if (batch.length) batch.forEach(event=>append(event,"move",true));
-  else append(e,"move");
+  sampleMoves(e,append);
   if (!meterFrame) meterFrame=requestAnimationFrame(()=>{
     meterFrame=null;
     if(active) { $("points").textContent = total; meter(active); }
@@ -289,115 +214,8 @@ function end(e,phase) {
   refresh();
   draft();
 }
-bindInk(paper,startSingle,moveSingle,e=>end(e,e?.type==="pointerup"?"up":"cancel"));
+bindInk(paper,startSingle,moveSingle,end);
 
-// iPadOS can deliver both event families for one contact. Use the first
-// stream, track the other as a backup and never connect two contacts.
-function bindInk(root, begin, move, finish) {
-  let pen=null, touch=null, target, last=-Infinity, source=null, token=0;
-  const isCanvas=t=>t instanceof HTMLCanvasElement && root.contains(t);
-  const stop=e=>{ if(e.cancelable) e.preventDefault(); };
-  function wrap(e, t, phase) {
-    return {
-      target, pointerId:token, pointerType:"pen", button:0, buttons:phase==="up"?0:1,
-      type:"pointer"+phase, timeStamp:e.timeStamp,
-      clientX:t.clientX, clientY:t.clientY,
-      pressure:finite(t.force), altitudeAngle:t.altitudeAngle, azimuthAngle:t.azimuthAngle,
-      width:t.radiusX==null?null:t.radiusX*2, height:t.radiusY==null?null:t.radiusY*2,
-      inputSource:"stylus-touch", preventDefault:()=>stop(e)
-    };
-  }
-  function clearContact() {
-    pen=null; touch=null; target=null; source=null; last=-Infinity;
-  }
-  function abort() {
-    if(source) finish(null);
-    clearContact();
-  }
-  function pointerStart(e) {
-    if(!isCanvas(e.target) || !["pen","mouse"].includes(e.pointerType)) return;
-    if(e.pointerType==="mouse" && (source || e.button!==0 || e.sourceCapabilities?.firesTouchEvents)) return;
-    stop(e);
-    if(source==="touch" && pen==null && e.pointerType==="pen" && Math.abs(eventTime(e)-last)<35) {
-      pen=e.pointerId;
-      return;
-    }
-    if(source) abort();
-    pen=token=e.pointerId;
-    source=e.pointerType;
-    last=eventTime(e);
-    target=e.target;
-    begin(e);
-  }
-  root.addEventListener("pointerdown",pointerStart,{passive:false});
-  window.addEventListener("pointermove",e=>{
-    if(!source) {
-      if(!isCanvas(e.target) || e.pointerType!=="pen") return;
-      if((e.buttons&1) && e.pressure>0) {
-        // A missing down must not suppress the rest of a stroke.
-        pointerStart(e);
-      } else if(!e.buttons) move(e);
-      return;
-    }
-    if(e.pointerId!==pen || source==="touch" || e.pointerType!==source || eventTime(e)<last) return;
-    if(source==="pen" && e.buttons===0 && !e.pressure) return;
-    last=eventTime(e);
-    move(e);
-  },true);
-  function pointerEnd(e) {
-    if(e.pointerId!==pen || source==="touch" || e.pointerType!==source || eventTime(e)<last) return;
-    if(e.type==="pointercancel" && touch!==null) {
-      source="touch";
-      return;
-    }
-    finish(e);
-    clearContact();
-  }
-  window.addEventListener("pointerup",pointerEnd,true);
-  window.addEventListener("pointercancel",pointerEnd,true);
-  // Capture loss may be dispatched after the next down with a recycled ID.
-  // Only an actual end/cancel or a fresh pen contact ends the stroke.
-  function onTouch(e) {
-    stop(e);
-    const stamp=eventTime(e);
-    for(const t of Array.from(e.changedTouches)) {
-      if(t.touchType!=="stylus") continue;
-      if(e.type==="touchstart") {
-        if(!isCanvas(t.target)) continue;
-        if(source==="pen" && touch==null && Math.abs(stamp-last)<35) {
-          touch=t.identifier;
-          continue;
-        }
-        if(source) abort();
-        target=t.target;
-        source="touch";
-        touch=t.identifier;
-        token=-(touch+1);
-        last=stamp;
-        begin(wrap(e,t,"down"));
-      } else if(t.identifier===touch && source) {
-        if(e.type==="touchmove") {
-          if(source==="pen" && stamp-last<32) continue;
-          if(stamp<last) continue;
-          last=stamp;
-          move(wrap(e,t,"move"));
-        } else {
-          if(e.type==="touchend" && stamp>=last) finish(wrap(e,t,"up"));
-          else if(source==="pen") {touch=null;continue;}
-          else finish(null);
-          clearContact();
-        }
-      }
-    }
-  }
-  for(const type of ["touchstart","touchmove","touchend","touchcancel"])
-    root.addEventListener(type,onTouch,{passive:false});
-  root.addEventListener("contextmenu",stop);
-  root.addEventListener("dblclick",stop);
-  window.addEventListener("blur",abort);
-  window.addEventListener("pagehide",abort);
-  document.addEventListener("visibilitychange",()=>{if(document.hidden) abort();});
-}
 window.addEventListener("beforeunload",e=>{
   if (writing || active) {e.preventDefault();e.returnValue="";}
 });
@@ -494,12 +312,10 @@ $("mode").onclick=()=>{
 };
 $("next").onclick=async()=>{
   const msg = text => $("message").textContent=text;
-  if(doc.strokes.some(s=>s.tool!=="pen")) return msg("请用 Apple Pencil 重写，鼠标预览不计入样本");
-  if(doc.strokes.some(s=>s.interrupted)) return msg("有中断笔画，请撤销该笔或重写");
-  const pressures = doc.strokes.flatMap(s=>s.points.filter(p=>p.phase!=="up" && p.pressure!=null).map(p=>p.pressure));
-  if (new Set(pressures).size<2) return msg("未检测到压感变化，请从轻到重试写，或使用原生版");
+  const {min,max,error}=checkInk(doc);
+  if(error) return msg(error);
   const percent = n => Math.round(n*100)+"%";
-  const range = percent(pressures.reduce((a,b)=>Math.min(a,b)))+"–"+percent(pressures.reduce((a,b)=>Math.max(a,b)));
+  const range = percent(min)+"–"+percent(max);
   const info = doc.strokes.length+" 笔 · "+total+" 点 · 压力 "+range;
   busy=true;refresh();msg("正在保存「"+task.text+"」…");
   try {
@@ -522,7 +338,7 @@ window.addEventListener("DOMContentLoaded", async()=>{
     if (task && window.openFlow && await window.openFlow(task)) return;
   } catch (error) { console.warn(error); }
   if (!task || task.mode) {
-    document.body.textContent="采集页未能加载。请检查电脑连接和 Safari 网站存储，再刷新重试。";
+    document.body.textContent="采集页未能加载。请检查电脑连接和浏览器网站存储，再刷新重试。";
     return;
   }
   bootstrap();

@@ -387,6 +387,8 @@ class ReviewDialog(QDialog):
         self.batch=batch
         if batch.notes:
             label(stack,'绿色选中，红色跳过。右键对照原图、改字。分数用于筛选，不代表准确率。组号仅区分本页笔迹，请核对书写者。','small',True)
+            if any(g.label=='□' for g in batch.notes):
+                label(stack,'□ 保留了未认出的笔迹。请右键填写正确的字，改字后才能导入。','aiNotice',True)
             tools=row(stack)
             self.groups=QComboBox()
             self.groups.addItem('全部笔迹',None)
@@ -395,6 +397,8 @@ class ReviewDialog(QDialog):
             tools.addWidget(self.groups)
             self.filter=QComboBox()
             self.filter.addItems(['全部字样','只看待核对','只看推荐','只看重切后采用'])
+            if any(g.label=='□' for g in batch.notes):
+                self.filter.addItem('只看未识别')
             tools.addWidget(self.filter)
             tools.addStretch()
             button(tools,'选中本组推荐',self.select_recommended)
@@ -427,7 +431,7 @@ class ReviewDialog(QDialog):
                 opt.customContextMenuRequested.connect(lambda _,idx=i:self.edit_note(idx))
             opt.setIcon(QIcon(pixmap(ImageOps.invert(tile.convert('L')))))
             opt.setIconSize(QSize(230 if connected else 46,46))
-            opt.setCheckable(True)
+            opt.setCheckable(not batch.notes or c!='□')
             opt.setStyleSheet('padding:3px;font-size:12px;min-height:'+('90px;' if batch.notes else '72px;'))
             opt.setEnabled(not flag or (special or connected) and flag=='越界')
             opt.setChecked(not flag and i not in batch.suspect)
@@ -454,7 +458,7 @@ class ReviewDialog(QDialog):
         visible=0
         for i,opt in enumerate(self.tiles):
             g=self.batch.notes[i]
-            show=(group is None or g.writer==group) and (True,not g.recommended,g.recommended,g.retried)[mode]
+            show=(group is None or g.writer==group) and (True,not g.recommended,g.recommended,g.retried,g.label=='□')[mode]
             self.grid.removeWidget(opt)
             opt.setVisible(show)
             if show:
@@ -495,6 +499,7 @@ class ReviewDialog(QDialog):
         actions=row(stack)
         button(actions,'取消',view.reject)
         save=button(actions,'采用并选中',view.accept,'check','primary')
+        save.setEnabled(len(g.label)==1 and g.label.isalnum())
         text.textChanged.connect(lambda t:save.setEnabled(len(t)==1 and t.isalnum()))
         if view.exec():
             c=text.text()
@@ -506,6 +511,7 @@ class ReviewDialog(QDialog):
                     self.batch.tiles[i]=(c,g.tile,'')
                 self.tiles[i].setText(c+'\n人工核对')
                 self.tiles[i].setToolTip('已人工核对，右键查看原图')
+                self.tiles[i].setCheckable(True)
                 self.tiles[i].setChecked(True)
                 self.show_subset()
         view.deleteLater()

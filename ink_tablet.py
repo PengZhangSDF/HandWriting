@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Recorder address, live progress and QR code for the training page."""
 import os
+from pathlib import Path
 
 import cv2
 from PIL import Image, ImageOps
@@ -26,7 +27,7 @@ class TabletPanel(QFrame):
         body = row(panel, gap=8)
         connection = layout(gap=1)
         body.addLayout(connection)
-        self.code = label(connection,"iPad","muted")
+        self.code = label(connection,"平板","muted")
         self.code.setFixedSize(123,123)
         self.code.setAlignment(Qt.AlignCenter)
         self.review_button = button(connection,"复核整句",self.open_review,style="link")
@@ -35,9 +36,9 @@ class TabletPanel(QFrame):
         details = layout(gap=3)
         body.addLayout(details,1)
         title = row(details,gap=9)
-        label(title,"iPad 录入","heading")
-        note = label(title,"用 Apple Pencil 录入可保留轨迹和压感","small",True,stretch=1)
-        note.setStyleSheet("color:#157568;font-weight:600;")
+        label(title,"平板录入","heading",stretch=1)
+        self.devices = button(title,"试笔与支持列表",self.open_devices,style="link")
+        self.devices.setToolTip("查看手写笔与平板组合。在录入设备上打开同名链接测试压感。")
         self.counts = label(details,"","small",True)
         self.hint = label(details,"","small",True)
         address = row(details,gap=4)
@@ -132,9 +133,9 @@ class TabletPanel(QFrame):
             self.hint.setText(f"隧道转发至 http://{self.session.server.host}")
             self.hint.setToolTip("需启动穿透客户端并使用可信证书。本机测试地址为 " + self.session.local_url)
         elif mode == ink_recorder.LOCAL:
-            self.hint.setText("仅限本机打开。iPad 请选局域网地址或 HTTPS 穿透。")
+            self.hint.setText("仅限本机打开。其他设备请选择局域网或 HTTPS 穿透。")
         else:
-            self.hint.setText("请在同一可信 Wi-Fi 下扫码，用 Apple Pencil 书写。")
+            self.hint.setText("平板连同一可信 Wi-Fi 后扫码，先用压感笔试写。")
             self.hint.setToolTip("局域网 HTTP 未加密。刷新、停止或切换档案后旧地址失效。")
         self.address.setText(url)
         self.address.setCursorPosition(0)
@@ -157,6 +158,11 @@ class TabletPanel(QFrame):
         QApplication.clipboard().setText(self.address.text())
         self.copy.setText("已复制")
         QTimer.singleShot(1600, self.copy, lambda:self.copy.setText("复制"))
+
+    def open_devices(self):
+        path = Path(__file__).resolve().parent / "pencil" / "devices.html"
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            self.hint.setText("请在平板录入页点「试笔与支持列表」。")
 
     def open_review(self):
         try:
@@ -184,7 +190,7 @@ class TabletPanel(QFrame):
         if self.session:
             self.session.close()
             self.session = None
-        self.code.setText("iPad")
+        self.code.setText("平板")
         self.address.clear()
         self.address.setToolTip("")
         self.copy.setEnabled(False)

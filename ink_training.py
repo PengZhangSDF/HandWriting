@@ -73,7 +73,7 @@ class Batch:
     notes:list | None=None
 
 
-def analyse(path, config, progress, cancel, *, access=None):
+def analyse(path, config, progress, cancel, *, access=None, fine=False):
     cancel()
     if config.assist:
         progress('核对图片权限，AI 将接收整页，普通笔记另发局部图和单字复核图')
@@ -95,15 +95,25 @@ def analyse(path, config, progress, cancel, *, access=None):
         return Batch(index,tiles,'请核对整组笔迹。前 36 组供参考，最后 12 组独立留出。',set())
     if index<0:
         import note_vision
+        if fine:
+            from note_fine import extract
+        else:
+            extract=note_vision.extract
         def query(prompt,text,pic,limit):
-            edge=max(pic.size) if prompt==note_vision.READ else 1536
+            edge=max(pic.size) if fine or prompt==note_vision.READ else 1536
+            if fine:
+                # Keep the same single-image input reservation as ink_ai.ask.
+                room=config.context-4096-32-len(prompt.encode())-len(text.encode())
+                if room<512:
+                    raise ValueError('上下文不足以复查笔记，请检查 AI 设置的上下文长度')
+                limit=min(limit,room)
             request=[{'role':'system','content':prompt},message(text,[pic],edge=edge)]
             reply=ask(config,request,limit)
             try:
                 return json_answer(reply)
             except ValueError as exc:
                 raise note_vision.InvalidReply(str(exc)) from exc
-        items,tip,mixed=note_vision.extract(im,query,progress,cancel)
+        items,tip,mixed=extract(im,query,progress,cancel)
         suspect={i for i,g in enumerate(items) if mixed or not g.recommended}
         cancel()
         return Batch(-1,[(g.label,g.tile,'') for g in items],tip,suspect,items)
@@ -131,6 +141,8 @@ def approve(batch,selected):
         code_sheet.save_review(batch.tiles,selected)
     elif batch.page<0:
         data=[(batch.tiles[i][0],batch.tiles[i][1]) for i in sorted(selected)]
+        if any(c=='□' for c,_ in data):
+            raise ValueError('请先右键更正未识别的字，或取消选择')
         model=profiles.current.notes/'model.json'
         font=json.loads(model.read_text('utf8'))['font'] if model.exists() else 'C:/Windows/Fonts/msyh.ttc'
         writing.learn(data,font)
@@ -207,14 +219,14 @@ def train_reference(p,mode,progress,cancel,source=None):
     if mode in ink_modes.SDT:
         required += ['sdt-zh/generator.pth', 'sdt-zh/content.npz', 'sdt-zh/sha256.json']
     else:
-        required += ['ink24/universal.pt', 'ink24/public-split.json', 'ink24/sha256.json',
-                     'ink24/casia/record-index.npz', 'ink24/casia/train/data.mdb']
+        required += ['ink24/universal.pt', 'ink24/public-split.json', 'ink24/sha256.json']
         if mode in ink_release.OFFICIAL:
             required += ['active-ink.json', 'ink27/stroke26/release.json', 'ink27/stroke27/release.json']
     if any(not (root / name).is_file() for name in required):
         raise ValueError('请先按「模型说明」安装共享模型包，校验完成后重启工作室。')
     module='inkmotion.train_studio_sdt' if mode in ink_modes.SDT else 'inkmotion.train_studio_ink'
     if mode in ink_release.STEMS:
+        ink_release.require_casia()
         enabled=ink_release.register()
         if not enabled and (mode in ink_release.OFFICIAL or ink_modes.choices is not ink_release.choices):
             raise ValueError('请从正式工作室启动并启用第 27 版共享模型')
@@ -292,7 +304,7 @@ def train(config,mode,progress,cancel,*,source=None):
     inv=inventory()
     latin=mode=='英数'
     if latin and inv['missing']:
-        raise ValueError(f"还缺 {len(inv['missing'])} 个字符，请补写英数表或在 iPad 录入。已保留原模型")
+        raise ValueError(f"还缺 {len(inv['missing'])} 个字符，请补写英数表或在平板上录入。已保留原模型")
     if not latin and not sum(inv['counts'][:5]) and not inv['notes']:
         raise ValueError('请先导入汉字表或笔记')
     options={}
@@ -376,12 +388,12 @@ def export_model(config,progress,cancel):
     dual=ink_modes.installed()
     personal=any(p.stem in ink_release.STEMS.values() for p in files)
     if personal:
-        note+='\n独立的 24、27 个人配置含笔迹参考，需配套同版本工作室和本机共享模型。'
+        note+='\n独立的 24、27 个人配置含笔迹参考，需配套同版本工作室、共享模型和另行授权导入的本机 CASIA 训练库。'
     if any(p.stem in ink_modes.SDT for p in files):
         note+='\nSDT 静态和动态配置需配套本机 shared_models/sdt-zh 和 shared_models/ink24/native-scale.json。'
     if dual:
         note+=('\n含静态和动态两套个人单字参考数据，请勿公开分享。'
-               '通用模型还需本机 shared_models/ink24 中的权重、作者划分及公开轨迹库。'
+               '通用模型还需本机 shared_models/ink24 中的权重、作者划分及另行授权导入的本机 CASIA 训练库。'
                '共享权重 SHA-256 '+dual['shared_sha256'])
         if 'ink27-ipad' in ink_modes.choices():
             note+='\n第 27 轮另需同版本程序、shared_models/active-ink.json 和 shared_models/ink27。共享权重不在个人包内。'

@@ -191,6 +191,12 @@ class StudioTrainingTests(unittest.TestCase):
         self.enterContext(patch.object(ink_recorder,"addresses",return_value=[]))
         panel=studio.TabletPanel()
         self.addCleanup(panel.close_all)
+        with patch("ink_tablet.QDesktopServices.openUrl", return_value=True) as opened:
+            panel.devices.click()
+            path=Path(opened.call_args.args[0].toLocalFile())
+            self.assertEqual(path.name,"devices.html")
+            self.assertTrue(path.is_file())
+            self.assertIsNone(panel.session)
         panel.bind(self.p)
         self.assertIn("整句 0/40",panel.counts.text())
         self.assertEqual(panel.network.currentData(),"127.0.0.1")
@@ -219,6 +225,19 @@ class StudioTrainingTests(unittest.TestCase):
         panel.close()
         app.processEvents()
 
+    def test_default_is_local_even_with_network_adapters(self):
+        app=studio.QApplication.instance() or studio.QApplication([])
+        with (patch.object(ink_recorder, "addresses", return_value=[("192.0.2.3", "LAN")]),
+              patch.dict(os.environ, {"PENCIL_PUBLIC_ORIGIN": ""})):
+            panel=studio.TabletPanel()
+            self.addCleanup(panel.close_all)
+            panel.bind(self.p)
+            self.assertEqual(panel.network.currentData(), "127.0.0.1")
+            self.assertEqual(panel.session.server.server_address[0], "127.0.0.1")
+            self.assertEqual(panel.public.text(), "")
+            panel.close()
+            app.processEvents()
+
     def test_controls_and_session(self):
         app=studio.QApplication.instance() or studio.QApplication([])
         self.enterContext(patch.object(ink_ai,"SETTINGS",self.root/"settings.json"))
@@ -226,6 +245,12 @@ class StudioTrainingTests(unittest.TestCase):
         win=studio.Studio()
         self.addCleanup(win.close)
         self.assertEqual(win.selected_models(),("ink27-ipad","英数"))
+        self.assertEqual(win.model_checks["ink27-ipad"].text(), "纸上 · 墨忆 27（动态）")
+        self.assertIn("Ink Memory", win.model_checks["ink27-ipad"].accessibleName())
+        with patch.object(win.tablet, "open_devices") as devices:
+            win.guide.anchorClicked.emit(studio.QUrl("pencil/devices.html"))
+            win.guide.anchorClicked.emit(studio.QUrl("other.html"))
+            devices.assert_called_once_with()
         self.assertEqual(set(win.model_checks),set(ink_training.TARGETS))
         for box in win.model_checks.values():
             box.setChecked(False)

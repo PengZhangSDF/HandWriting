@@ -78,7 +78,7 @@ def static_examples(profile, refs):
             flat.source_extent = e.source_extent
             flat.source_group = "reviewed-lines" if e.source_group == "line" else e.source_group
             refs[e.label] = flat
-        return refs, "rasterized iPad"
+        return refs, "rasterized tablet"
     index = profile.notes/"index.json"
     if index.is_file():
         from pen_model import medians
@@ -88,7 +88,7 @@ def static_examples(profile, refs):
                 if path.resolve().parent == profile.notes and path.suffix==".png":
                     refs[c] = example(c,path,"photo")
     if not refs:
-        raise ValueError("请导入汉字表、笔记、iPad 单字，或在「复核整句」中确认字界")
+        raise ValueError("请导入汉字表、笔记、平板单字，或在「复核整句」中确认字界")
     return refs, "profile notes"
 
 
@@ -122,7 +122,7 @@ def load_examples(profile, mode, source=None):
     elif (legacy := profile.root / "pencil" / "single-glyphs.json").is_file():
         refs.update((e.label,e) for e in manifest(legacy,kind,set(),5000))
     if not refs:
-        raise ValueError("请在 iPad 录入汉字单字，或在「复核整句」中确认字界后再训练")
+        raise ValueError("请在平板上录入汉字单字，或在「复核整句」中确认字界后再训练")
     return refs, "profile " + kind
 
 

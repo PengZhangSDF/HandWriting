@@ -158,7 +158,7 @@ class Editor(tk.Tk):
         self.profile_box.pack(side="left", padx=8)
         self.profile_box.bind("<<ComboboxSelected>>", self.select_profile)
         ttk.Button(bar, text="新建档案…", command=self.create_profile).pack(side="left")
-        self.ink_source = ttk.Combobox(bar, state="readonly", width=24)
+        self.ink_source = ttk.Combobox(bar, state="readonly", width=34)
         self.ink_source.bind("<<ComboboxSelected>>", self.select_ink)
         self.profile_hint = ttk.Label(bar)
         self.profile_hint.pack(side="left", padx=10)

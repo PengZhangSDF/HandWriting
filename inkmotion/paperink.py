@@ -16,7 +16,7 @@ SCHEMA = 'paperink/1'
 FIELDS = ('x', 'y', 't', 'pressure', 'width', 'altitude', 'azimuth',
           'tiltX', 'tiltY', 'force', 'maxForce', 'rawTime', 'estimated', 'pending')
 PHASES = ('down', 'move', 'up', 'cancel')
-UNITS = {'uikit': 'pt', 'webkit-pointer': 'css-px'}
+UNITS = {'uikit': 'pt', 'webkit-pointer': 'css-px', 'web-pointer': 'css-px'}
 ROOT = Path(__file__).resolve().parents[1]
 
 

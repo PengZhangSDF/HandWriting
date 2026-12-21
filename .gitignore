@@ -52,6 +52,13 @@ Thumbs.db
 /pencil/annotations/
 /pencil/run/
 *.mdb
+*.pot
+*.gnt
+*.dgr
+*.wpt
+CASIA_CHINESE/
+casia/
+node_modules/
 *.npz
 *.npy
 *.pkl
@@ -62,6 +69,7 @@ Thumbs.db
 *.zip.*
 *.html
 !pencil/index.html
+!pencil/devices.html
 !pencil/align.html
 !pencil/plan.json
 !pencil/sentences.json

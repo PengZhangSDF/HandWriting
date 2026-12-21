@@ -8,4 +8,4 @@
 
 相关论文为 Dai 等的 [Disentangling Writer and Character Styles for Handwriting Generation](https://openaccess.thecvf.com/content/CVPR2023/html/Dai_Disentangling_Writer_and_Character_Styles_for_Handwriting_Generation_CVPR_2023_paper.html)，CVPR 2023。
 
-上述许可针对代码。外部模型包中的 SDT 预训练权重、标准字图与 CASIA 数据另行管理，适用各自授权条件。
+上述许可针对代码。网盘模型包中的 SDT 预训练权重和标准字图适用相应授权条件。CASIA 数据库须另行取得，见[官方下载](https://nlpr.ia.ac.cn/databases/handwriting/Download.html)与[使用条款](https://nlpr.ia.ac.cn/databases/handwriting/Application_form.html)。

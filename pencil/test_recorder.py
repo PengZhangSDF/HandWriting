@@ -25,6 +25,30 @@ def example():
 
 
 class RecorderTest(unittest.TestCase):
+    def test_web_pen_requires_measured_contacts_before_commit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            task = dict(progress(folder, sentences="han"), profile="demo")
+            doc = dict(example(), source="web-pointer", task=task, label=task["text"])
+            doc["canvas"]["unit"] = "css-px"
+            doc["strokes"] = doc["strokes"][:1]
+            pts = doc["strokes"][0]["points"]
+            for p in pts:
+                p["rawTime"] = p["t"]
+
+            def submit():
+                return commit(folder, validate(doc), sentences="han", profile="demo")
+
+            for record, key, value in [(doc["canvas"], "unit", "pt"), (pts[1], "pressure", None),
+                                       (pts[1], "pressure", .1), (pts[1], "pressure", .100001),
+                                       (pts[0], "rawTime", None), (pts[2], "t", 0),
+                                       (doc["strokes"][0], "tool", "mouse")]:
+                with self.subTest(key=key, value=value), patch.dict(record, {key:value}):
+                    with self.assertRaises(ValueError):
+                        submit()
+                    self.assertEqual(progress(folder, sentences="han")["index"], 0)
+            self.assertEqual(submit()["index"], 1)
+
     def test_long_upload_retry_and_compression(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

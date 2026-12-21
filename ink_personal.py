@@ -87,6 +87,7 @@ def inputs(text,seed):
     generated = {}
     style = None
     if chars:
+        ink_release.require_casia()
         reader = load(path,mode,(path.stat().st_mtime_ns,path.with_suffix(".json").stat().st_mtime_ns))
         if mode in ink_release.OFFICIAL:
             generated = ink_release.generate_tiles(reader,chars,kind)

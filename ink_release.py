@@ -24,6 +24,13 @@ _original_current = ink_modes.current
 _registered = False
 
 
+def require_casia():
+    folder = BASE / 'shared_models' / 'ink24' / 'casia'
+    if not all((folder / name).is_file() for name in ('train/data.mdb', 'record-index.npz')):
+        raise ValueError('墨忆 24、27 需要单独导入已获授权的 CASIA 轨迹库，请按「模型说明」操作。'
+                         '只有共享模型包时可选择 SDT。')
+
+
 def enabled():
     if not ACTIVE.exists():
         return False
@@ -101,6 +108,7 @@ def register():
 
 @lru_cache(1)
 def checked_renderer():
+    require_casia()
     from inkmotion import preview_ink27, release27
     if release27.DEST != STORE / 'stroke27':
         raise RuntimeError('第 27 轮安装目录不正确')

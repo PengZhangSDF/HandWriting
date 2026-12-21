@@ -41,7 +41,7 @@ def addresses():
 
 
 def https_origin(value):
-    """Canonical HTTPS origin as sent by Safari, without a path or default port."""
+    """Canonical HTTPS origin as sent by a browser, without a path or default port."""
     try:
         value = value.strip()
         if any(c.isspace() or ord(c) < 32 for c in value) or "?" in value or "#" in value:
@@ -119,12 +119,12 @@ def records(profile, kind):
         return []
     entries = json.loads(path.read_bytes())
     if not isinstance(entries, list) or len(entries) > len(STUDIO[kind]):
-        raise ValueError("iPad 单字清单异常")
+        raise ValueError("平板单字清单异常")
     for i, row in enumerate(entries):
         if (not isinstance(row,dict) or row.get("writer") != profile.id
                 or row.get("text") != STUDIO[kind][i][1] or not isinstance(row.get("sha256"),str)
                 or row.get("path") != f"{i+1:04d}.json"):
-            raise ValueError("iPad 记录与当前档案或字表不一致")
+            raise ValueError("平板记录与当前档案或字表不一致")
     return entries
 
 
@@ -137,7 +137,7 @@ def symbol_images(profile):
         data = (folder / row["path"]).read_bytes()
         doc = json.loads(data)
         if sha256(data).hexdigest() != row["sha256"] or doc["label"] != row["text"]:
-            raise ValueError("iPad 英数笔迹与清单不一致")
+            raise ValueError("平板英数笔迹与清单不一致")
         ink = Image.new("L", (256, 256))
         draw = ImageDraw.Draw(ink)
         scale = 256 / max(doc["canvas"]["width"], doc["canvas"]["height"])

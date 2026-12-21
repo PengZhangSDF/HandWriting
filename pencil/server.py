@@ -27,10 +27,17 @@ MAX_BYTES = 32 * 1024**2
 UPLOAD_TIMEOUT = 120
 COLLECTIONS = {"collect": False, "sentence": True, "sentence2": "targeted",
                "sentence3": "batch3", "blind": "blind"}
-ASSETS = {"": ("index.html", "text/html; charset=utf-8"),
-          "style.css": ("style.css", "text/css"),
-          "app.js": ("app.js", "text/javascript"),
-          "flow.js": ("flow.js", "text/javascript"),
+RECORDER_ASSETS = {
+    "": ("index.html", "text/html; charset=utf-8"),
+    "style.css": ("style.css", "text/css"),
+    "devices.html": ("devices.html", "text/html; charset=utf-8"),
+    "devices.css": ("devices.css", "text/css"),
+    "devices.js": ("devices.js", "text/javascript"),
+    "pen.js": ("pen.js", "text/javascript"),
+    "app.js": ("app.js", "text/javascript"),
+    "flow.js": ("flow.js", "text/javascript"),
+}
+ASSETS = {**RECORDER_ASSETS,
           "plan.json": ("plan.json", "application/json"),
           "sentences.json": ("sentences.json", "application/json"),
           "sentence-batch2.json": ("sentence_batch2.json", "application/json"),
@@ -48,7 +55,9 @@ def validate(doc):
         return type(x) in (int, float) and math.isfinite(x)
 
     check(isinstance(doc, dict) and doc.get("schema") == "paperink/1")
-    check(doc.get("source") in ("webkit-pointer", "uikit"))
+    check(doc.get("source") in ("web-pointer", "webkit-pointer", "uikit"))
+    if doc["source"] == "web-pointer":
+        check(doc["canvas"].get("unit") == "css-px")
     for k in ("width", "height"):
         check(number(doc["canvas"][k]) and 0 < doc["canvas"][k] <= 32768)
     strokes = doc["strokes"]
@@ -124,7 +133,7 @@ class Recorder(BaseHTTPRequestHandler):
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <title>纸上 · 笔迹采集</title>
             <h1>笔迹采集服务已连接</h1>
-            <p>请扫描电脑上的采集二维码，或在 Safari 中打开包含完整路径的专属链接。</p>
+            <p>请扫描电脑上的采集二维码，或在平板浏览器中打开包含完整路径的专属链接。</p>
             <p>连接编号 {self.server.session_id}</p></html>"""
             return self.reply(200, body.encode(), "text/html; charset=utf-8")
         profile = self.server.profile
@@ -135,7 +144,7 @@ class Recorder(BaseHTTPRequestHandler):
             if self.server.studio:
                 result["studio"] = True
             return self.reply(200, json.dumps(result).encode(), "application/json")
-        if profile and self.route() not in ("", "style.css", "app.js", "flow.js"):
+        if profile and self.route() not in RECORDER_ASSETS:
             return self.reply(404)
         if self.route() in ("sentence-progress", "sentence2-progress", "sentence3-progress", "blind-progress"):
             mode = {"blind-progress": "blind", "sentence2-progress": "targeted",
@@ -275,14 +284,14 @@ def prepare(url, profile=None, *, run=RUN, sentence_only=False):
                 z.write(f, f.relative_to(ROOT).as_posix())
     if urlsplit(url).hostname == "127.0.0.1":
         (run / "ipad.png").unlink(missing_ok=True)
-        instructions = "下方链接仅限本机访问。请将穿透目标设为 " + html.escape(urlsplit(url).netloc) + "，并配置穿透域名后再用 iPad 打开。"
+        instructions = "下方链接仅限本机访问。请将穿透目标设为 " + html.escape(urlsplit(url).netloc) + "，并配置穿透域名后再用平板打开。"
     else:
         import cv2
         qr = cv2.QRCodeEncoder_create().encode(url)
         qr = cv2.copyMakeBorder(qr, 2, 2, 2, 2, cv2.BORDER_CONSTANT, value=255)
         qr = cv2.resize(qr, None, fx=10, fy=10, interpolation=cv2.INTER_NEAREST)
         (run / "ipad.png").write_bytes(cv2.imencode(".png", qr)[1].tobytes())
-        instructions = '用 iPad 相机扫码后在 Safari 打开。<p><img src="ipad.png" alt="连接二维码"></p>'
+        instructions = '用平板扫码，在系统浏览器中打开，先点「试笔与支持列表」。<p><img src="ipad.png" alt="连接二维码"></p>'
     title = "纸上 · 笔迹采集"
     records = "../recordings/"
     stop_hint = "双击 stop_pencil.bat 停止服务。"
@@ -293,7 +302,7 @@ def prepare(url, profile=None, *, run=RUN, sentence_only=False):
         (run / "stop.bat").write_text('@echo off\nif exist "%~dp0pid" type nul > "%~dp0stop"\n', encoding="ascii")
         stop_hint = "双击此连接页同目录的 stop.bat 停止本档案的中文录入。"
     (run / "connect.html").write_text(f"""<!doctype html><meta charset="utf-8">
-    <title>纸上 · 连接 iPad</title>
+    <title>纸上 · 连接平板</title>
     <style>body{{text-align:center;padding:5vh 12px;background:#f5f4ed;color:#183b37;
     font:16px/1.8 "Microsoft YaHei",sans-serif}}img{{width:min(72vw,340px)}}
     a{{color:#196e5c}}h1{{font-size:26px;margin-bottom:4px}}</style>

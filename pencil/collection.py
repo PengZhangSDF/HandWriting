@@ -2,6 +2,7 @@
 """One fixed character list per dataset. Committed JSON is authoritative for resume."""
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import threading
 import os
@@ -89,19 +90,25 @@ def commit(folder, doc, *, sentences=False, profile=None):
         raise ValueError("wrong label")
     last_t = None
     pressure = set()
+    web = doc.get("source") == "web-pointer"
     for stroke in doc["strokes"]:
         pts = stroke["points"]
         if (stroke.get("interrupted") or stroke["tool"] != "pen" or pts[0]["phase"] != "down"
                 or pts[-1]["phase"] != "up" or any(p["phase"] != "move" for p in pts[1:-1])):
             raise ValueError("incomplete stroke")
+        if web and sentences in ("han", "sentence") and pts[-1]["t"] <= pts[0]["t"]:
+            raise ValueError("invalid stroke duration")
         for p in pts:
             if last_t is not None and p["t"] < last_t:
                 raise ValueError("time reversal")
             last_t = p["t"]
+            if web and (type(p.get("rawTime")) not in (int, float) or not math.isfinite(p["rawTime"])
+                        or (p["phase"] != "up" and p.get("pressure") is None)):
+                raise ValueError("missing pen reading")
             if p["phase"] != "up" and p.get("pressure") is not None:
                 pressure.add(p["pressure"])
     dot = sentences in ("glyphs", "symbols") and char in ".,:;'\"`" and any(pressure)
-    if len(pressure) < 2 and not dot:
+    if not dot and (len(pressure) < 2 or (web and max(pressure)-min(pressure) < 1e-5)):
         raise ValueError("no pressure variation")
 
     raw = json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()

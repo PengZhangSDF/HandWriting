@@ -156,24 +156,8 @@
   }
   function invalid(page) {
     if (!page?.strokes.length) return sentences?"请先从绿色标题下的空白行开始写":"请先写绿色提示格中的字";
-    let pressure=null, varied=false;
-    for (const s of page.strokes) {
-      if(s.interrupted) return "有中断笔画，请撤销或重写本"+unit;
-      if(route==="han" && s.points.at(-1).t<=s.points[0].t)
-        return "笔画时间过短，请撤销或重写本字";
-      for (const p of s.points) {
-        if(!Number.isFinite(p.t)) return "采样时间缺失，请检查本"+unit;
-        if(route==="han" && (!Number.isFinite(p.rawTime) ||
-            (p.phase!=="up" && !Number.isFinite(p.pressure))))
-          return "缺少压感或时间记录，请重写本字";
-        if(p.phase!=="up" && p.pressure!=null) {
-          if (pressure!=null && pressure!==p.pressure) varied=true;
-          pressure=p.pressure;
-        }
-      }
-    }
-    const dot=latinMode==="glyphs" && ".,:;'\"\x60".includes(page.label) && pressure>0;
-    return varied || dot ? "" : "压感未变化，请补写或重写本"+unit;
+    const dot=latinMode==="glyphs" && ".,:;'\"\x60".includes(page.label);
+    return checkInk(page,{dot,timed:route==="han" || (route==="sentence" && !!page.sentence?.profile)}).error;
   }
   function advance() {
     const problem=invalid(current);
@@ -200,29 +184,17 @@
   }
   function pageFor(cell) {
     return {
-      schema:"paperink/1",source:"webkit-pointer",label:plan[index].text,
-      [sentences?"sentence":"task"]:taskFor(index),
-      created:new Date().toISOString(),epochMs:epoch,
-      canvas:{width:cell.canvas.clientWidth,height:cell.canvas.clientHeight,unit:"css-px"},
-      device:{pixelRatio:devicePixelRatio,userAgent:navigator.userAgent,secureContext:isSecureContext,
-        coalesced:"getCoalescedEvents" in PointerEvent.prototype},
-      strokes:[],hover:[]
+      ...webPage(cell.canvas), label:plan[index].text,
+      [sentences?"sentence":"task"]:taskFor(index)
     };
   }
   function point(e,phase,coalesced=false) {
-    const p=sample(e,phase,bounds,"pen",current);
-    const pts=stroke.points, prev=pts.at(-1);
-    p.coalesced=coalesced;
-    p.width=phase==="up" && prev && !p.pressure ? prev.width :
-      stroke.baseWidth*(p.pressure==null?.6:.12+.88*Math.pow(p.pressure,.7));
-    timePoint(p,prev,prev ?? current.strokes.at(-2)?.points.at(-1));
-    pts.push(p);
-    paintPoint(surface,stroke,pts.length-1);
+    appendInk(current,bounds,surface,e,phase,coalesced);
   }
   function startPen(e) {
     if (stroke || e.pointerType==="touch" || !e.target.matches("canvas") || index>=plan.length) return;
     e.preventDefault();
-    if (e.pointerType!=="pen") return message("连续采集仅记录 Apple Pencil",true);
+    if (e.pointerType!=="pen") return message("请用压感笔书写。可先打开「试笔与支持列表」。",true);
     const i=Number(e.target.dataset.index);
     if (i!==index && i!==index+1) return message("请按顺序写绿色格「"+plan[index].text+"」",true);
     if (i===index+1 && !advance()) return;
@@ -248,14 +220,12 @@
       return;
     }
     if(e.pointerId!==captured) return;
-    const batch=e.getCoalescedEvents?.() || [];
-    if(batch.length) for(const q of batch) point(q,"move",true);
-    else point(e,"move");
+    sampleMoves(e,point);
     if(!renderFrame) renderFrame=requestAnimationFrame(stats);
   }
-  function lift(e) {
+  function lift(e,phase) {
     if(!stroke || (e && e.pointerId!==captured)) return;
-    if(e?.type==="pointerup") point(e,"up");
+    if(phase==="up") point(e,"up");
     else {
       stroke.interrupted=true;
       stroke.cancelTime=epoch-current.epochMs+(e ? eventTime(e) : performance.now());
