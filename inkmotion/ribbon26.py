@@ -11,7 +11,7 @@ import numpy as np
 import torch
 from torch import nn
 import torch.nn.functional as F
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from .fragments26 import F_DIM
 from .anchors26 import D
 from .parts import description,parse,OPS

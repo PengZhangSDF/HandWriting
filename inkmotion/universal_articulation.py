@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Cross-character reuse of isolated movements. No recorded stroke is split."""
 import numpy as np
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo,parts
 from .universal_photo_parts import box,split,prefix,roles,same_slot
 from .universal_envelope import strokes_in_photo

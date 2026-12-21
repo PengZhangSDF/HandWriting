@@ -5,7 +5,7 @@ import torch
 from torch import nn
 from .universal_path import VISION, TRAJECTORY
 from . import parts
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 
 SIZE=VISION+TRAJECTORY
 

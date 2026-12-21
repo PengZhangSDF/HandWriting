@@ -2,7 +2,7 @@
 """Infer the reach and descent of an opening stroke from other characters."""
 from functools import lru_cache
 import numpy as np
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo
 from .universal_envelope import strokes_in_photo
 from .universal_photo_parts import box

@@ -9,7 +9,7 @@ as low evidence. No forced artificial pen-up at a component boundary.
 from __future__ import annotations
 import torch
 import torch.nn.functional as F
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from .warp26 import annotations
 from .universal_path import stations
 from .universal import tensor

@@ -5,7 +5,7 @@ import numpy as np
 import torch
 from . import brush,geometry as geo
 from .universal import tensor,graphic
-import pencil_dynamics as pd
+from handwriting.pen import pencil_dynamics as pd
 
 
 def key(x):

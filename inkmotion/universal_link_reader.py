@@ -2,7 +2,7 @@
 """Read continuity in reference photos using locally matched path tangents."""
 import numpy as np
 import torch
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo
 from .universal_link_windows import LocalLink
 from .universal_envelope import strokes_in_photo

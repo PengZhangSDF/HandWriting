@@ -158,7 +158,7 @@ def loaded(path, mode, stamp):
 
 
 def decoder(folder, mode):
-    from ink_modes import SDT, local_file
+    from handwriting.render.ink_modes import SDT, local_file
     if mode not in SDT:
         raise ValueError("未知的 SDT 输入模式")
     path = folder / (mode+".pt")

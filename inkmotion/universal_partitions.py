@@ -8,7 +8,7 @@ binary joins as independent. The underlying path must remain a real sample.
 import torch
 import numpy as np
 from torch.nn import functional as F
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from .universal import tensor
 
 

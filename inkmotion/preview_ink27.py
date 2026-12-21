@@ -5,7 +5,7 @@ from collections import OrderedDict
 from functools import lru_cache
 import torch
 import numpy as np
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo
 from .studio_ink import LOCK,RELEASE
 from .print_ink import StrokeTile

@@ -8,7 +8,7 @@ eligibility test and limited strength.
 from __future__ import annotations
 from functools import lru_cache
 import numpy as np
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo
 from .motifs26 import patterns
 from .parts import description,OPS

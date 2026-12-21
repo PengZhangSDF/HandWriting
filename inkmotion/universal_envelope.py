@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Transfer component slant and diagonal reach in local coordinates."""
 import numpy as np
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo,parts
 from .universal_analogy_reader import cloud,skeleton,same_slot
 from .universal_photo_parts import box,roles,interlock,find_sweep,curved_sweep

@@ -15,14 +15,14 @@ from PIL import Image, ImageDraw, ImageFont
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 
-import ink_ai
-from ink_access import Access, AccessDenied
-import ink_training
-import note_extract as ne
-import note_fine as fine
-import note_vision as nv
-import profiles
-import studio
+from handwriting.assistant import ink_ai
+from handwriting.assistant.ink_access import Access, AccessDenied
+from handwriting.training import ink_training
+from handwriting.capture import note_extract as ne
+from handwriting.capture import note_fine as fine
+from handwriting.capture import note_vision as nv
+from handwriting import profiles
+from handwriting.ui import studio
 
 
 def sample():
@@ -258,8 +258,8 @@ class Notes(unittest.TestCase):
                 self.assertEqual(remote.call_args.args[1][0]['content'], ink_training.INSPECT)
 
     def test_picker_and_import(self):
-        with (patch('ink_preload.selection'), patch('ink_tablet.TabletPanel.bind', lambda self, profile: None),
-              patch('ink_ai.Config.load', return_value=ink_ai.Config())):
+        with (patch('handwriting.render.ink_preload.selection'), patch('handwriting.ui.ink_tablet.TabletPanel.bind', lambda self, profile: None),
+              patch('handwriting.assistant.ink_ai.Config.load', return_value=ink_ai.Config())):
             win = studio.Studio()
             self.addCleanup(win.close)
             self.assertFalse(win.note_mode.isEnabled())

@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-import ink_preview as gpu
+from handwriting.render import ink_preview as gpu
 from inkmotion.geometry import render
 from inkmotion.print_ink import PenPath
 
@@ -23,7 +23,7 @@ def path():
 
 class PreviewTests(unittest.TestCase):
     def test_reference_cache_respects_selected_examples_and_folds(self):
-        import ink_gpu_inference as inference
+        from handwriting.render import ink_gpu_inference as inference
         pool = SimpleNamespace(bank={'writer': [1]})
         def style(labels):
             return SimpleNamespace(online=True, labels=tuple(labels),
@@ -49,7 +49,7 @@ class PreviewTests(unittest.TestCase):
         p.last = None
         with patch.object(gpu, '_disabled', False), patch.object(gpu, 'kernels', return_value={}), \
                 patch.object(gpu, '_draw', side_effect=torch.cuda.OutOfMemoryError()), \
-                self.assertLogs('ink_preview', level='WARNING'):
+                self.assertLogs(gpu.__name__, level='WARNING'):
             actual = gpu.PrintPath(p).print_mask(1., 0., 1.)
             self.assertTrue(gpu._disabled)
         np.testing.assert_array_equal(actual, expected)
@@ -82,7 +82,7 @@ class PreviewTests(unittest.TestCase):
 
     @unittest.skipUnless(torch.cuda.is_available(), 'Requires CUDA')
     def test_trajectory_replay(self):
-        from ink_gpu_inference import displace, drawing
+        from handwriting.render.ink_gpu_inference import displace, drawing
         session = SimpleNamespace(graph=None)
         x = torch.linspace(-35., 35., 64)
         with torch.inference_mode():

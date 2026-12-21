@@ -5,7 +5,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 from . import geometry as geo
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 
 
 def tensor(a):

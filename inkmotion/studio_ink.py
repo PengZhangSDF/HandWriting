@@ -5,7 +5,7 @@ from functools import lru_cache
 from threading import RLock
 import numpy as np
 import torch
-from ink_modes import SCHEMA
+from handwriting.render.ink_modes import SCHEMA
 from .corpus import digest
 from .geometry import render
 from .print_ink import StrokeTile

@@ -10,10 +10,10 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-import ink_features as features
-import ink_preload as preload
-import ink_release
-import profiles
+from handwriting.render import ink_features as features
+from handwriting.render import ink_preload as preload
+from handwriting.render import ink_release
+from handwriting import profiles
 
 
 class PreloadTests(unittest.TestCase):

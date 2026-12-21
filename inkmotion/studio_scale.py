@@ -52,7 +52,7 @@ def display_extent(value):
 
 @lru_cache(1)
 def _public_sizes():
-    from pen_model import medians
+    from handwriting.pen.pen_model import medians
     template = medians()
     low, start = np.percentile(list(population().values()), [1, 10])
     sizes = {}

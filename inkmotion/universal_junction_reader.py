@@ -2,7 +2,7 @@
 """Location-aware choices with a separate branch for component proportions."""
 import numpy as np
 import torch
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import parts,geometry as geo
 from .universal import tensor
 from .gesture_events import padded

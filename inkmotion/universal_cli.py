@@ -8,8 +8,8 @@ from PIL import Image,ImageOps
 from . import paperink, line_data
 from .universal import Example
 from .corpus import digest
-import pencil_dynamics as pd
-import pen_model as pm
+from handwriting.pen import pencil_dynamics as pd
+from handwriting.pen import pen_model as pm
 
 
 def photo(path):

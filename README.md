@@ -138,26 +138,42 @@ py -3.13 -m venv .venv
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover
-.\.venv\Scripts\python.exe verify_install.py
-.\.venv\Scripts\python.exe verify_access.py
-.\.venv\Scripts\python.exe verify_profiles.py
-.\.venv\Scripts\python.exe verify_studio.py
+.\.venv\Scripts\python.exe -m tests.verify_install
+.\.venv\Scripts\python.exe -m tests.verify_access
+.\.venv\Scripts\python.exe -m tests.verify_profiles
+.\.venv\Scripts\python.exe -m tests.verify_studio
 ```
 
 安装共享模型包后可单独验证 SDT。完整的六种汉字模式及第 27 代加速预览另需已导入的 CASIA 训练库。以下检查会在临时档案中生成合成输入、训练并重新加载个人配置。
 
 ```powershell
-.\.venv\Scripts\python.exe verify_models.py --mode sdt-photo --mode sdt-ipad
-.\.venv\Scripts\python.exe verify_models.py
-.\.venv\Scripts\python.exe verify_models.py --gpu --mode ink27-ipad --mode ink27-photo
-.\.venv\Scripts\python.exe verify_models.py --mode latin
+.\.venv\Scripts\python.exe -m tests.verify_models --mode sdt-photo --mode sdt-ipad
+.\.venv\Scripts\python.exe -m tests.verify_models
+.\.venv\Scripts\python.exe -m tests.verify_models --gpu --mode ink27-ipad --mode ink27-photo
+.\.venv\Scripts\python.exe -m tests.verify_models --mode latin
 ```
 
 可选的平板网页测试说明见[发布与校验](tools/README.md)。测试使用模拟笔事件，实际压感请在目标设备上试写。
 
+## 源码目录
+
+日常使用双击 `start.bat`，第 27 代加速预览用 `start_gpu.bat`。从命令行启动时，在项目根目录运行 `.\.venv\Scripts\python.exe main.py`，加 `--classic` 打开经典编辑器，加 `--notes` 打开手动框选。档案、模型和输出目录保持原位置。
+
+| 位置 | 内容 |
+| --- | --- |
+| [handwriting/ui](handwriting/ui/) | 工作室、经典编辑器、平板面板和通用控件 |
+| [handwriting/capture](handwriting/capture/) | 采集表、平板录入、笔记切分和识别 |
+| [handwriting/training](handwriting/training/) | 样本核对、训练任务、英数模型和模型导出 |
+| [handwriting/pen](handwriting/pen/) | 字形结构、笔画、笔压和运笔建模 |
+| [handwriting/render](handwriting/render/) | 模型切换、笔迹生成、排版和 GPU 加速 |
+| [handwriting/assistant](handwriting/assistant/) | AI 接口、文件访问权限和文档处理 |
+| [handwriting/profiles.py](handwriting/profiles.py) | 本地档案管理与切换 |
+| [inkmotion](inkmotion/) | 墨忆 24、27 和 SDT 的训练与推理引擎 |
+| [pencil](pencil/) | 平板网页、采集服务和整句复核 |
+| [tests](tests/) 和 [tools](tools/README.md) | 自动化测试、离线自检、模型打包、数据导入和校验 |
+
 ## 代码与模型来源
 
-- [inkmotion](inkmotion/) 包含第 24、27 代及 SDT 的个人配置训练、推理和排版实现。[pencil](pencil/) 包含采集及整句复核服务。[tools](tools/README.md) 说明模型打包和渲染代码校验方式。
 - SDT 代码及相关 Transformer 声明见[第三方说明](inkmotion/sdt_vendor/NOTICE.md)。外部预训练权重与字图的使用和再分发以各自授权为准。
 - 轨迹数据来源为中科院自动化所 [CASIA 手写数据库](https://nlpr.ia.ac.cn/databases/handwriting/Home.html)。参见[数据库使用条件](https://nlpr.ia.ac.cn/databases/handwriting/Application_form.html)及 Liu 等的 *CASIA online and offline Chinese handwriting databases*，ICDAR 2011。代码许可证不授予外部模型或数据的使用、商用或再分发权。
 

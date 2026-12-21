@@ -16,8 +16,8 @@ from .corpus import public_bank, digest
 from .universal_train import Universal, inputs, supervision
 from .universal_sources import BASE
 from .gesture_events import events, padded
-import pencil_dynamics as pd
-import pen_model as pm
+from handwriting.pen import pencil_dynamics as pd
+from handwriting.pen import pen_model as pm
 
 WEIGHTS=BASE/'shared_models'/'ink24'/'universal.pt'
 

@@ -10,8 +10,8 @@ import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
-import pen_model as pm
-import pen_structure
+from handwriting.pen import pen_model as pm
+from handwriting.pen import pen_structure
 from .gesture_events import tensor
 from .universal import graphic
 from . import geometry as geo

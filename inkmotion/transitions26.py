@@ -11,7 +11,7 @@ from functools import lru_cache
 import torch
 import torch.nn.functional as F
 import numpy as np
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from .analogy26 import kin
 from .geometry import length,unit
 

@@ -13,13 +13,13 @@ from urllib.parse import urlsplit
 
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 
-import ink_ai
-import ink_modes
-import ink_recorder
-import ink_release
-import ink_training
-import profiles
-import studio
+from handwriting.assistant import ink_ai
+from handwriting.render import ink_modes
+from handwriting.capture import ink_recorder
+from handwriting.render import ink_release
+from handwriting.training import ink_training
+from handwriting import profiles
+from handwriting.ui import studio
 
 
 def sentence_example(task):
@@ -44,7 +44,7 @@ class StudioTrainingTests(unittest.TestCase):
         self.p=self.registry.create("新笔迹")
         profiles.activate(self.p)
         self.config=ink_ai.Config(assist=False)
-        self.enterContext(patch("ink_preload.selection"))
+        self.enterContext(patch("handwriting.render.ink_preload.selection"))
 
     @patch.object(ink_release, "_registered", True)
     @patch.dict(ink_modes.NAMES, ink_release.OFFICIAL)
@@ -191,7 +191,7 @@ class StudioTrainingTests(unittest.TestCase):
         self.enterContext(patch.object(ink_recorder,"addresses",return_value=[]))
         panel=studio.TabletPanel()
         self.addCleanup(panel.close_all)
-        with patch("ink_tablet.QDesktopServices.openUrl", return_value=True) as opened:
+        with patch("handwriting.ui.ink_tablet.QDesktopServices.openUrl", return_value=True) as opened:
             panel.devices.click()
             path=Path(opened.call_args.args[0].toLocalFile())
             self.assertEqual(path.name,"devices.html")
@@ -277,7 +277,7 @@ class StudioTrainingTests(unittest.TestCase):
         win.tablet.check_progress()
         self.assertIn("整句 1/40",win.tablet.counts.text())
         self.assertFalse(win.tablet.review_button.isHidden())
-        with patch("ink_tablet.QDesktopServices.openUrl",return_value=True):
+        with patch("handwriting.ui.ink_tablet.QDesktopServices.openUrl",return_value=True):
             win.tablet.open_review()
         review=win.tablet.review
         self.assertEqual(review.server.root,self.p.root)

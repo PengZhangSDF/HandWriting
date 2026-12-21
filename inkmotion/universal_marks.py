@@ -2,7 +2,7 @@
 """Separate missing ink, detached taps and in-contact direction changes."""
 import torch
 from torch.nn import functional as F
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 
 
 def marks(c,images,p):

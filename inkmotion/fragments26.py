@@ -9,7 +9,7 @@ regardless of recognition, stroke order, or distance from the nominal glyph.
 from __future__ import annotations
 import torch
 import torch.nn.functional as F
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from .anchors26 import design
 
 # Each site uses actual directions, contact geometry, and both adjacent ends.

@@ -7,7 +7,7 @@ from torch.nn import functional as F
 from .universal_relations import Relations,standard,photo_posterior
 from .gesture_events import tensor,events,padded
 from .universal import geo_torch
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 
 
 def detached_features(img):

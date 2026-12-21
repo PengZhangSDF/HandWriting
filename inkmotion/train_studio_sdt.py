@@ -8,7 +8,7 @@ from uuid import uuid4
 import cv2
 import numpy as np
 import torch
-import profiles
+from handwriting import profiles
 from . import geometry as geo
 from . import studio_sdt as sdt
 from .train_studio_ink import load_examples

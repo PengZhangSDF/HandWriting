@@ -11,7 +11,7 @@ from functools import lru_cache
 import numpy as np
 import torch
 from torch.nn import functional as F
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo
 from .universal_structure import roles
 from .universal_stroke_context import layout

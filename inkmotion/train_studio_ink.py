@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 import numpy as np
 import torch
-import ink_recorder
-import ink_release
-import profiles
+from handwriting.capture import ink_recorder
+from handwriting.render import ink_release
+from handwriting import profiles
 from .studio_ink import Copybook, FOLDS, RELEASE, SCHEMA, StudioInk, compile_stream, shared, unpack
 from .universal_cli import example, manifest, trace_example
 
@@ -18,7 +18,7 @@ def reviewed_examples(profile, exclude=()):
     from pencil.collection import LINES
     from pencil.sentence_alignment import annotation_directory
     from .point_alignment import adapt_reviewed_sidecar
-    from pen_model import medians
+    from handwriting.pen.pen_model import medians
 
     folder = annotation_directory(profile.root)
     choices = {}
@@ -81,7 +81,7 @@ def static_examples(profile, refs):
         return refs, "rasterized tablet"
     index = profile.notes/"index.json"
     if index.is_file():
-        from pen_model import medians
+        from handwriting.pen.pen_model import medians
         for c, files in json.loads(index.read_bytes()).items():
             if c in medians() and files:
                 path = profile.notes/files[-1]

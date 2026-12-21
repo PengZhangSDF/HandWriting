@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 import numpy as np
 import torch
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from .geometry import unit,length
 from .parts import description,parse,OPS
 from .fragments26 import F_DIM

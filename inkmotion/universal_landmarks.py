@@ -8,7 +8,7 @@ distributions to distinguish a collapsed main stroke from common cursive use.
 from functools import lru_cache
 import numpy as np
 import torch
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo
 
 

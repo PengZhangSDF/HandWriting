@@ -4,9 +4,21 @@ from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST = ("ink_modes.py", "ink_tools.py", "neural.py", "pen_model.py", "pen_structure.py",
-        "pencil_dynamics.py", "ink_release.py", "ink_personal.py", "ink_features.py",
-        "ink_preload.py", "ink_gpu_inference.py", "ink_preview.py", "ink_preview.cu")
+HOST = (
+    "handwriting/assistant/ink_tools.py",
+    "handwriting/pen/pen_model.py",
+    "handwriting/pen/pen_structure.py",
+    "handwriting/pen/pencil_dynamics.py",
+    "handwriting/render/ink_features.py",
+    "handwriting/render/ink_gpu_inference.py",
+    "handwriting/render/ink_modes.py",
+    "handwriting/render/ink_personal.py",
+    "handwriting/render/ink_preload.py",
+    "handwriting/render/ink_preview.cu",
+    "handwriting/render/ink_preview.py",
+    "handwriting/render/ink_release.py",
+    "handwriting/render/neural.py",
+)
 
 
 def generate():

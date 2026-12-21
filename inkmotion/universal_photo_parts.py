@@ -10,7 +10,7 @@ from functools import lru_cache
 import cv2
 import numpy as np
 import torch
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo
 from .universal_analogy_reader import pixels, same_slot, skeleton
 from .universal_structure import roles

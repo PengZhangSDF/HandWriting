@@ -351,7 +351,7 @@ def main():
     if selected is not None:
         import sys
         sys.path.insert(0, str(ROOT.parent))
-        import profiles
+        from handwriting import profiles
         matches = [k for k, name in profiles.registry.read()["names"].items()
                    if selected in (k, name)]
         if len(matches) != 1 or args.resume_url:

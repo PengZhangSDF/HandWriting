@@ -5,7 +5,7 @@ import json
 from .features26 import BASE, SPLIT
 from .maps27 import DEST
 from .preview_ink26 import fingerprint
-from ink_release import PARENT, VERSION
+from handwriting.render.ink_release import PARENT, VERSION
 
 
 def manifest(path, version, schema):

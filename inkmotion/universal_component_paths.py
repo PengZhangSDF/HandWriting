@@ -5,7 +5,7 @@ Only draw edges with evidence of ink on a thinned pixel graph. Pair
 opposing branches locally. Position is inferred separately from shape.
 """
 import numpy as np
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from . import geometry as geo
 from .universal_photo_parts import prefix,split,isolate,box,skeleton,match,signature,roles,same_slot
 from .universal_analogy_reader import boundary

@@ -12,7 +12,7 @@ from collections import defaultdict
 import numpy as np
 import torch
 import torch.nn.functional as F
-import pen_model as pm
+from handwriting.pen import pen_model as pm
 from .analogy26 import kin
 from .fragments26 import F_DIM
 from .anchors26 import D
