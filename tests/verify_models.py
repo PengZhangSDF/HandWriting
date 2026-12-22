@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from examples.samples import generate
-from handwriting.render import ink_modes
+from handwriting.render import ink_modes, ink_preload
 from handwriting.render import ink_release
 from handwriting.assistant import ink_tools
 from handwriting.training import ink_training
@@ -35,10 +35,10 @@ def verify_latin(profile):
 
 
 def verify(modes, gpu=False):
-    if not torch.cuda.is_available():
+    if "latin" in modes and not torch.cuda.is_available():
         raise RuntimeError("需要可用的 PyTorch CUDA 环境")
-    if not ink_release.register() and any(m != "latin" for m in modes):
-        raise RuntimeError("请先安装共享模型包并运行 python tools/model_pack.py")
+    if any(m != "latin" for m in modes):
+        ink_release.checked_renderer()
     if gpu:
         from handwriting.ui import studio_gpu
         studio_gpu.activate()
@@ -64,23 +64,25 @@ def verify(modes, gpu=False):
                         raise RuntimeError(f"{mode} 未启用")
                     tiles, _ = ink_tools.handwriting_inputs("山水", 42)
                     for char, tile in zip("山水", tiles, strict=True):
-                        if gpu and mode in ink_release.OFFICIAL:
-                            from handwriting.render.ink_preview import PrintPath
-                            if not isinstance(tile.path, PrintPath):
-                                raise RuntimeError("GPU 加速路径未启用")
                         pixels = np.asarray(tile)
                         if not (getattr(tile, "path", None) is not None and pixels.any() and np.isfinite(pixels).all()):
                             raise RuntimeError(f"{mode} 未生成有效笔画 {char}")
+                    if gpu:
+                        status = ink_preload.backend_status()
+                        if status["active"] != "cuda" or not status["calls"].get("joins"):
+                            raise RuntimeError("GPU 混合推理未启用。"+status["reason"])
+                        print("CUDA", status["name"], flush=True)
                     if not ink_tools.handwriting("山水", 42).getbbox():
                         raise RuntimeError(f"{mode} 排版为空")
                     print(f"PASS {mode}", flush=True)
     finally:
+        ink_preload._shutdown()
         profiles.activate(original)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gpu", action="store_true", help="启用第 27 代加速预览")
-    parser.add_argument("--mode", choices=[*ink_release.STEMS, *ink_modes.SDT, "latin"], action="append")
+    parser.add_argument("--gpu", action="store_true", help="启用墨忆 R4 混合推理")
+    parser.add_argument("--mode", choices=[*ink_release.STEMS, "latin"], action="append")
     args = parser.parse_args()
-    verify(args.mode or [*ink_release.STEMS, *ink_modes.SDT], args.gpu)
+    verify(args.mode or [*ink_release.STEMS], args.gpu)

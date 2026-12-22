@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QApplication,QWidget,QMainWindow,QFrame,QStackedW
     QInputDialog,QMessageBox,QFileDialog,QDialog,QCheckBox,QSpinBox,QColorDialog,QSizePolicy,QLabel)
 from handwriting import profiles
 from handwriting.render import ink_modes
+from handwriting.render import ink_preload
 from handwriting.render import ink_release
 from handwriting.assistant import ink_ai as ai
 from handwriting.assistant import ink_access as access
@@ -29,8 +30,6 @@ from handwriting.ui.ink_labels import MODEL_NAME, MODEL_NAME_EN, model_label, tr
 from handwriting.ui.ink_tablet import TabletPanel
 from handwriting.capture import sheets, code_sheet
 from handwriting.ui.ink_widgets import (layout,label,row,button,card,icon,STYLE,Landscape,Drop,Picture,ReviewDialog,pixmap,GuideGlow)
-
-ink_release.register()
 
 
 class Events(QObject):
@@ -47,7 +46,7 @@ MODEL_GUIDE=profiles.BASE/'模型说明.md'
 GUIDE_PAGE=4
 
 TITLES=[
-    ('训练笔迹','推荐使用 '+model_label(training.TARGETS['ink27-ipad']),'train'),
+    ('训练笔迹','推荐使用 '+model_label(training.TARGETS['inkr4-ipad']),'train'),
     ('展示与测试','试写一段文字，调整笔触、间距和纸张。','view'),
     ('运用字体','描述需求，交给 AI 读取资料、排版和导出。','ai'),
     ('AI 设置','连接支持图片理解的 OpenAI 兼容模型。','settings'),
@@ -167,13 +166,25 @@ class Studio(QMainWindow):
         self.status=label(status,'','muted',stretch=1)
         self.status.setMinimumWidth(50)
         self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.r4_device=label(status,'','tag')
+        self.r4_timer=QTimer(self)
+        self.r4_timer.timeout.connect(self.update_r4_device)
+        if ink_preload.backend_status()['requested']=='cuda':
+            self.r4_timer.start(1000)
         self.stop=button(status,'停止',self.cancel,'stop','link')
         self.stop.hide()
         button(status,'任务记录',self.show_log,'log','link')
         self.load_config()
         self.refresh()
         self.select(0)
-        self.record(self.config_error or '已就绪  ·  个人模型在本机运行')
+        if self.config_error:
+            self.record(self.config_error)
+        try:
+            ink_release.register()
+        except (OSError, ValueError) as exc:
+            self.record('墨忆 R4 暂不可用，请查看「模型说明」。'+str(exc))
+        else:
+            self.record('已就绪  ·  个人模型在本机运行')
 
     def select(self,index):
         for i,b in enumerate(self.nav):
@@ -366,6 +377,25 @@ class Studio(QMainWindow):
             self.tablet.close_all()
             event.accept()
 
+    def update_r4_device(self):
+        visible=self.ink_source.currentData() in ink_release.OFFICIAL
+        self.r4_device.setVisible(visible)
+        if not visible:
+            return
+        info=ink_preload.backend_status()
+        if info['reason']:
+            text,tip='已回退到 CPU',info['reason']
+        elif info['active']=='pending':
+            text,tip='GPU 待就绪','将在加载个人参考时检查 CUDA 设备'
+        elif info['active']=='cuda':
+            calls=info['calls']
+            text='GPU 混合推理' if calls.get('joins') else 'GPU 已就绪'
+            tip=f"{info['name']}\nGPU 加速候选评分和成图，CPU 负责其余步骤。"
+        else:
+            text,tip='CPU 推理','使用 start_gpu.bat 可尝试 GPU 混合推理'
+        self.r4_device.setText('R4 · '+text)
+        self.r4_device.setToolTip(tip)
+
     def refresh(self):
         p=profiles.current
         self.update_guide_button()
@@ -384,10 +414,13 @@ class Studio(QMainWindow):
             self.ink_source.setItemData(self.ink_source.count()-1,model_label(name),Qt.ToolTipRole)
         current=model_label(choices.get(source,''))
         self.ink_caption.setText('汉字模型  /  '+MODEL_NAME_EN if current.startswith(MODEL_NAME) else '汉字模型')
-        self.ink_source.setToolTip(current+'\n切换当前档案的参考笔迹，英数沿用原模型')
+        self.ink_source.setToolTip(current+'\n切换当前档案的参考笔迹，英数沿用原模型'+
+                                   ('\n训练数据来自中科院自动化所 CASIA-OLHWDB、CASIA-HWDB'
+                                    if source in ink_release.OFFICIAL else ''))
         self.ink_caption.setVisible(source is not None)
         self.ink_source.setVisible(source is not None)
         self.ink_source.setCurrentIndex(self.ink_source.findData(source))
+        self.update_r4_device()
         inv=training.inventory()
         ready=tools.info()
         trained=[k for k,v in ready.items() if v['ready']]
@@ -439,13 +472,13 @@ class Studio(QMainWindow):
         multi=mode=='selected'
         chosen=self.selected_models()
         self.options.setVisible(multi)
-        self.sdt_custom.setVisible(multi and any(k!='英数' for k in chosen))
+        self.custom_source.setVisible(multi and any(k!='英数' for k in chosen))
         self.train_button.setEnabled(not self.running and (not multi or bool(chosen)))
         if multi:
             self.train_button.setText(f'开始训练  ·  已选 {len(chosen)} 项' if chosen else '请勾选模型')
             self.notice(self.train_notice,self.config.assist and '英数' in chosen,
                         '汉字在本机训练。英数会向 AI 发送统计和指标，用于建议参数与解读结果。',
-                        f'本地训练  ·  {MODEL_NAME} 至少需 4 个汉字，SDT 需 2 个。英数需集齐 100 个字符。')
+                        f'本地训练  ·  {MODEL_NAME} 至少需 4 个不同的汉字。英数需集齐 100 个字符。')
         else:
             self.train_button.setText('开始留出验证' if mode=='验证' else '开始旧版训练')
             self.notice(self.train_notice,self.config.assist,
@@ -593,11 +626,10 @@ class Studio(QMainWindow):
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(6)
         self.model_checks={}
-        for i,key in enumerate(('ipad','ink27-ipad','sdt-ipad','photo','ink27-photo','sdt-photo','英数')):
-            name=training.TARGETS[key]
+        for i,(key,name) in enumerate(training.TARGETS.items()):
             box=QCheckBox(model_label(name,compact=True))
             box.setAccessibleName(model_label(name))
-            if key=='ink27-ipad':
+            if key=='inkr4-ipad':
                 box.setStyleSheet('QCheckBox:enabled {color:#116f62;font-weight:600;}')
             hint=('使用英数表或平板单字图片' if key=='英数' else
                   '使用平板单字和已复核整句的轨迹与压感' if key.endswith('ipad') else
@@ -607,14 +639,14 @@ class Studio(QMainWindow):
             box.toggled.connect(self.training_mode_changed)
             self.model_checks[key]=box
             if key=='英数':
-                grid.addWidget(box,3,0,1,2)
+                grid.addWidget(box,1,0,1,2)
             else:
-                grid.addWidget(box,i%3,i//3)
+                grid.addWidget(box,0,i)
         right.addWidget(self.options)
         self.locked.append(self.options)
-        self.sdt_custom=QCheckBox('另选汉字照片目录或平板单字清单')
-        right.addWidget(self.sdt_custom)
-        self.locked.append(self.sdt_custom)
+        self.custom_source=QCheckBox('另选汉字照片目录或平板单字清单')
+        right.addWidget(self.custom_source)
+        self.locked.append(self.custom_source)
         self.mode.currentIndexChanged.connect(self.training_mode_changed)
         self.train_notice=label(right,'','aiNotice',True)
         self.train_button=self.action(right,'开始训练',self.start_training,'play','primary')
@@ -721,7 +753,7 @@ class Studio(QMainWindow):
         if self.running or (mode=='selected' and not chosen):
             return
         sources={}
-        if mode=='selected' and self.sdt_custom.isChecked():
+        if mode=='selected' and self.custom_source.isChecked():
             for kind in ('photo','ipad'):
                 if any(k.endswith(kind) for k in chosen):
                     path=(QFileDialog.getExistingDirectory(self,'选择标注单字的 PNG 目录') if kind=='photo'
@@ -806,6 +838,10 @@ class Studio(QMainWindow):
         self.locked.append(self.test_text)
         counts=row(right)
         self.test_count=label(counts,'','small',stretch=1)
+        self.author_lines=QCheckBox('作者行模式')
+        self.author_lines.setToolTip('用当前档案已复核的整句学习连续汉字的字距、相对大小和起伏。缺少样本时沿用原排版，不添加模拟连笔。')
+        counts.addWidget(self.author_lines)
+        self.locked.append(self.author_lines)
         self.gallery_status=label(counts,'参数自动保存','small')
         self.gallery_status.setToolTip('在本机记住排版和纸张参数，不保存试写文字或图片。')
         self.test_text.textChanged.connect(self.update_test_count)
@@ -835,7 +871,7 @@ class Studio(QMainWindow):
             self.action(samples,name,lambda t=value:self.test_text.setPlainText(t or self.sample()),style='link',stretch=1)
         self.sliders=[]
         self.slider_counts=[]
-        for name,lo,hi,val in [('字号',8,240,45),('笔画粗细',-300,400,25),('字间距',10,500,114),('行间距',0,400,120),('整行倾斜',-12,12,0),('自然起伏',0,300,150)]:
+        for name,lo,hi,val in [('字号',8,240,45),('笔画粗细',-300,400,0),('字间距',10,500,114),('行间距',0,400,120),('整行倾斜',-12,12,0),('自然起伏',0,300,150)]:
             line=row(right)
             label(line,name,'muted',stretch=1)
             count=label(line)
@@ -901,6 +937,7 @@ class Studio(QMainWindow):
         seed=data.get('seed')
         if type(seed) is int and 0<=seed<2**31:
             self.seed=seed
+        self.author_lines.setChecked(data.get('author_lines') is True)
         for name,combo in (('orientation',self.orientation),('paper',self.paper)):
             index=data.get(name)
             if type(index) is int and 0<=index<combo.count():
@@ -910,6 +947,7 @@ class Studio(QMainWindow):
             control.valueChanged.connect(self.queue_gallery_save)
         self.orientation.currentIndexChanged.connect(self.queue_gallery_save)
         self.paper.currentIndexChanged.connect(self.queue_gallery_save)
+        self.author_lines.toggled.connect(self.queue_gallery_save)
 
     def queue_gallery_save(self):
         self.gallery_dirty=True
@@ -920,7 +958,7 @@ class Studio(QMainWindow):
         self.gallery_timer.stop()
         data={name:control.value() for name,control in self.gallery_values.items()}
         data.update(ink=self.ink,seed=self.seed,paper=self.paper.currentIndex(),
-                    orientation=self.orientation.currentIndex())
+                    orientation=self.orientation.currentIndex(),author_lines=self.author_lines.isChecked())
         try:
             self.gallery_path.parent.mkdir(parents=True,exist_ok=True)
             output=QSaveFile(str(self.gallery_path))
@@ -1139,8 +1177,10 @@ class Studio(QMainWindow):
         width=max(1,(target[2]-target[0])*112//size)
         height=max(1,(target[3]-target[1])*112//size)
         char_styles=self.selected_char_styles(original_text)
+        author_lines=self.author_lines.isChecked()
+        profile=profiles.current
         self.gallery_hint.setText('正在调用本地模型生成字样…')
-        def render(p,c):
+        def render_pages(p,c):
             p('调用当前笔迹模型  ·  生成笔画与排版')
             pages=[]
             for mask in tools.handwriting_pages(original_text,seed,width,height,space/100,leading/100,
@@ -1149,15 +1189,39 @@ class Studio(QMainWindow):
                 pages.append(self.build_a4_page(mask,size,leading,paper,color,orientation,
                                                 source,region,margin_mm,scale=size/112))
             return pages
-        def display(pages):
+        def render(p,c):
+            if not author_lines:
+                return render_pages(p,c),''
+            from handwriting.render import ink_lines
+            import re
+            if not re.search(r'[\u3400-\u9fff]{2}',original_text):
+                return render_pages(p,c),'无连续汉字，沿用原排版'
+            p('读取已复核的整句  ·  学习字距、字幅和起伏')
+            model,skipped=ink_lines.fit(profile,c)
+            for reason in skipped:
+                p('跳过整句  ·  '+reason)
+            if model:
+                note=f'作者行模式 · {len(model.rows)} 句 · 跨字连笔标注 {model.joins}/{model.boundaries}'
+            else:
+                note='暂无可用整句，沿用原排版。请在平板录入中复核整句'
+            if skipped:
+                note+=f' · 跳过 {len(skipped)} 句'
+            p(note)
+            with ink_lines.use(model):
+                return render_pages(p,c),note
+        def display(result):
+            pages,note=result
             self.preview_pages=pages
             self.preview_page_index=0
             self.preview_orientation=orientation
             self.picture.selectable=False
             self.picture.setCursor(Qt.ArrowCursor)
             self.show_preview_page()
+            self.update_r4_device()
             direction='竖向' if orientation==0 else '横向'
             self.gallery_hint.setText(f'A4 {direction}预览   ·   {len(original_text)} 个字符   ·   共 {len(pages)} 页   ·   按住左键拖动可放大查看笔画')
+            if note:
+                self.gallery_hint.setText(self.gallery_hint.text()+'\n'+note)
             self.record('试写完成')
         self.launch('加载笔迹',render,display,self.gallery_hint.setText)
 

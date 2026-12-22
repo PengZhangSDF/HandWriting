@@ -1,56 +1,49 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Per-profile local studio controls, without loading torch on UI startup."""
+"""Choose a local input type for the current profile without importing torch."""
 import json
 from uuid import uuid4
 
 from handwriting import profiles
+from handwriting.render import ink_release
+from handwriting.render.ink_release import local_file
 
-STANDARD = {"photo": "通用 · 静态", "ipad": "通用 · 动态"}
-SDT = {"sdt-photo": "SDT · 静态", "sdt-ipad": "SDT · 动态"}
-NAMES = {**STANDARD, **SDT, "legacy": "原汉字模型"}
-R27 = {}
-SCHEMA = "studio/anonymous-ink/1"
+STANDARD = ink_release.OFFICIAL
+NAMES = {**STANDARD, "legacy": "原汉字模型"}
+SCHEMA = "studio/anonymous-ink/1"  # Only used to identify retired dual checkpoints.
+ALIASES = {prefix + kind: 'inkr4-' + kind
+           for prefix in ('', 'ink24-', 'ink25-', 'ink26-', 'ink27-', 'ink28-')
+           for kind in ('ipad', 'photo')}
 
 
-def local_file(path):
-    return path.resolve() == path and path.is_file()
+def normalize(mode):
+    mode = ALIASES.get(mode, mode)
+    if mode is not None and mode not in NAMES:
+        raise ValueError("不支持的汉字模型")
+    return mode
 
 
-def installed(profile=None):
-    folder = (profile or profiles.current).models
-    meta = folder / "writer.json"
-    if not local_file(meta) or not local_file(folder / "writer.pt"):
-        return None
-    try:
-        data = json.loads(meta.read_bytes())
-    except (OSError, ValueError):
-        return None
-    if (isinstance(data, dict) and data.get("engine") == SCHEMA
-            and data.get("default_mode") in STANDARD
-            and set(data.get("references", {})) == set(STANDARD)):
-        return data
-    return None
+def retired(folder):
+    path = folder / 'writer.json'
+    if local_file(path):
+        try:
+            return json.loads(path.read_bytes()).get('engine') == SCHEMA
+        except (OSError, ValueError, AttributeError):
+            return True
+    return False
 
 
 def choices(profile=None):
-    profile = profile or profiles.current
-    folder = profile.models
-    items = dict(STANDARD) if installed(profile) else {}
-    sdt = {k:v for k,v in SDT.items()
-           if local_file(folder/(k+".pt")) and local_file(folder/(k+".json"))}
-    if sdt and not items and local_file(folder/"writer.pt"):
-        items["legacy"] = NAMES["legacy"]
-    items.update(sdt)
-    return items
+    p = profile or profiles.current
+    return {k:v for k,v in STANDARD.items() if ink_release.personal_file(p,k)}
 
 
 def read_mode(folder, default):
-    path = folder / "ink-mode.json"
+    path = folder / 'ink-mode.json'
     if local_file(path):
         try:
-            mode = json.loads(path.read_bytes()).get("mode")
-            if mode in NAMES:
-                return mode
+            value = normalize(json.loads(path.read_bytes()).get('mode'))
+            if value in NAMES:
+                return value
         except (OSError, ValueError, TypeError, AttributeError):
             pass
     return default
@@ -59,16 +52,18 @@ def read_mode(folder, default):
 def current(profile=None):
     p = profile or profiles.current
     modes = choices(p)
-    if not modes:
-        return None
-    data = installed(p)
-    default = data["default_mode"] if data else next(iter(modes))
+    default = next(iter(modes), None)
     value = read_mode(p.models, default)
-    return value if value in modes else default
+    # A broken/missing selected R4 pair must never silently select another model.
+    mode = value if value in modes or value in STANDARD else default
+    from handwriting.render import ink_preload
+    ink_preload.selection(p, mode)
+    return mode
 
 
 def select(mode):
     p = profiles.current
+    mode = normalize(mode)
     if mode not in choices(p):
         raise ValueError("当前档案没有安装这套笔迹模型")
     path = p.models / "ink-mode.json"

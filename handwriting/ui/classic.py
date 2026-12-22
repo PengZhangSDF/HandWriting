@@ -14,7 +14,6 @@ from tkinter import ttk, filedialog, colorchooser, messagebox, simpledialog
 from PIL import Image, ImageFont, ImageOps, ImageFilter, ImageTk
 from handright import Template, handwrite
 
-ink_release.register()
 
 FONTS = Path("C:/Windows/Fonts")
 DEFAULT = next((str(FONTS / f) for f in ("STXINGKA.TTF", "simkai.ttf", "msyh.ttc")
@@ -29,7 +28,7 @@ def handwriting(text, font, seed):
             from handwriting.render import neural
         except (ImportError, OSError) as exc:
             raise RuntimeError(f"模型依赖无法加载，请检查 CUDA 版 PyTorch。{exc}") from exc
-        if font=="@model" and ink_release.personal_file(profiles.current,ink_modes.current()):
+        if font=="@model" and ink_modes.current() in ink_release.OFFICIAL:
             from handwriting.render import ink_personal
             return ink_personal.generate(text,seed)
         return neural.generate(text,seed,use_pen=font=="@model")
@@ -204,7 +203,7 @@ class Editor(tk.Tk):
             self.ink_source.pack_forget()
         else:
             self.ink_source.pack(side="left", padx=6, before=self.profile_hint)
-            self.ink_source.set(model_label(self.ink_choices[source]))
+            self.ink_source.set(model_label(self.ink_choices.get(source, "缺少个人参考，请重新训练")))
 
     def select_ink(self, event=None):
         try:

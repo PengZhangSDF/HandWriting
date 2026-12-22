@@ -34,6 +34,6 @@ class EntryPointTests(unittest.TestCase):
         self.assertEqual(PROJECT_ROOT, root)
         self.assertEqual(profiles.BASE, root)
         self.assertEqual(sheets.BASE, root)
-        self.assertEqual(ink_release.STORE, root / "shared_models/ink27")
+        self.assertEqual(ink_release.STORE, root / "shared_models/IM-S1-R4")
         self.assertEqual(studio.MODEL_GUIDE, root / "模型说明.md")
         self.assertTrue(Path(ink_preview.__file__).with_suffix(".cu").is_file())

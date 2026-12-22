@@ -56,31 +56,35 @@ def destination(title, ext, access=None):
 def info(access=None):
     from handwriting.render import ink_modes
     scope = access or Access()
+    from handwriting.render import ink_release
+    try:
+        scope.model_file('ink-mode.json')
+        mode = ink_modes.current(scope.profile)
+    except (OSError,ValueError):
+        if access is not None:
+            raise
+        return {k:dict(ready=False,samples=0) for k in ('汉字','英数')}
+    r4 = mode in ink_release.OFFICIAL
     result = {}
-    for kind, basename in [('汉字','writer'),('英数','latin')]:
-        result[kind] = {'ready':False, 'samples':0}
+    for kind, stem in [('汉字', mode if r4 else 'writer'), ('英数', 'latin')]:
         try:
-            pt = scope.model_file(basename+'.pt')
-            meta = scope.model_file(basename+'.json')
+            personal = kind == '汉字' and r4
+            ext = '.npz' if personal else '.pt'
+            weights = scope.model_file(stem+ext)
+            meta = scope.model_file(stem+'.json')
             stats = {}
             if meta.is_file():
                 with scope.reader(meta) as stream:
                     stats = json.load(stream)
-            result[kind] = {'ready':pt.is_file(), 'samples':stats.get('pen',{}).get('samples',stats.get('samples',0))}
-            if basename == 'writer':
-                scope.model_file('ink-mode.json')
-                mode=ink_modes.current(scope.profile)
-                if mode in ink_modes.SDT:
-                    selected_pt=scope.model_file(mode+'.pt')
-                    with scope.reader(scope.model_file(mode+'.json')) as stream:
-                        selected=json.load(stream)
-                    if selected.get('mode')!=mode or selected.get('schema')!='studio/sdt-memory/1':
-                        raise ValueError('SDT 个人模型记录不匹配')
-                    result[kind].update(ready=selected_pt.is_file(),samples=selected.get('samples',0),mode=ink_modes.NAMES[mode])
-                elif mode in ink_modes.STANDARD:
-                    result[kind].update(samples=stats['references'][mode],mode=ink_modes.NAMES[mode])
-                elif mode in ink_modes.R27:
-                    result[kind].update(samples=stats['references'][mode.split('-')[1]],mode=ink_modes.NAMES[mode])
+            result[kind] = dict(ready=weights.is_file(),
+                samples=stats.get('pen',{}).get('samples',stats.get('samples',0)))
+            if personal:
+                if (stats.get('mode') != mode or stats.get('schema') != ink_release.PERSONAL
+                        or stats.get('release') != ink_release.VERSION):
+                    raise ValueError('个人笔迹配置与所选模型不匹配')
+                result[kind]['mode'] = ink_modes.NAMES[mode]
+            elif stem == 'writer' and stats.get('engine') == ink_modes.SCHEMA:
+                raise ValueError('当前档案需先迁移到墨忆 R4')
         except (ValueError,OSError):
             if access is not None:
                 raise
@@ -134,6 +138,11 @@ def text_file(path, *, source=None):
 
 
 def handwriting_inputs(text,seed):
+    from handwriting.render import ink_modes
+    mode = ink_modes.current()
+    if mode in ink_modes.STANDARD:
+        from handwriting.render import ink_personal
+        return ink_personal.inputs(text,seed,mode)
     from handwriting.render import neural
     if not text.strip() or len(text)>10000:
         raise ValueError('每段请输入 1 至 10,000 个字符')
@@ -144,10 +153,9 @@ def handwriting_inputs(text,seed):
             tiles.extend(neural.generate(chunk,seed+start,tiles_only=True))
     style=None
     if any(neural.han(c) for c in text):
-        from handwriting.render import ink_modes
         path=neural.CHECKPOINT
         net=None
-        if path.is_file() and ink_modes.current() not in ink_modes.R27:
+        if path.is_file():
             net=neural.load_model(path,path.stat().st_mtime_ns)[0]
         style=neural.line_style(net)
     return iter(tiles),style
@@ -281,7 +289,10 @@ class Toolbox:
         if tool in ('render','fill_blanks'):
             if self.access.profile.id != profiles.current.id or self.access.models != profiles.current.models:
                 raise AccessDenied('档案已变更，请重新发起任务')
-            for name in ('writer.pt','latin.pt'):
+            from handwriting.render import ink_modes
+            mode = ink_modes.current()
+            weights = mode+'.npz' if mode in ink_modes.STANDARD else 'writer.pt'
+            for name in (weights, Path(weights).stem+'.json', 'latin.pt'):
                 self.access.model_file(name)
         if tool=='list_files':
             data=self.access.directory(self.requested_path(args))

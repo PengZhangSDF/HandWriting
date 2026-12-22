@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import numpy as np
 
-BASE = Path(__file__).resolve().parents[1]/"shared_models/ink24"
+BASE = Path(__file__).resolve().parents[1]/"shared_models/layout"
 
 
 @lru_cache(1)

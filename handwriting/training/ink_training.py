@@ -154,6 +154,8 @@ def stats():
     scope=Access()
     obj=ink_tools.info(scope)
     for key,stem in [('汉字','writer'),('英数','latin'),('留出验证','validation')]:
+        if stem in ('writer','validation') and ink_modes.current() in ink_release.OFFICIAL:
+            continue
         path=scope.model_file(stem+'.json')
         if path.exists():
             with scope.reader(path) as stream:
@@ -169,27 +171,28 @@ def advice(config,prompt,data):
                        message(json.dumps(data,ensure_ascii=False))],1536))
 
 
-TARGETS={**ink_release.OFFICIAL,**ink_release.PREVIOUS,**ink_modes.SDT,'英数':'英文、数字与符号 · 静态'}
-DEFAULT_TARGETS=('ink27-ipad','英数')
+TARGETS={**ink_release.OFFICIAL,'英数':'英文、数字与符号 · 静态'}
+DEFAULT_TARGETS=('inkr4-ipad','英数')
 
 
 def install_reference(p,mode,stage):
-    stem=ink_release.STEMS.get(mode,mode)
-    if mode not in ink_modes.SDT and mode not in ink_release.STEMS:
+    if mode not in ink_release.STEMS:
         raise ValueError('未知的汉字训练模式')
-    weights=stage/(stem+'.pt')
+    stem=ink_release.STEMS[mode]
+    suffixes=('.npz','.json')
+    weights=stage/(stem+'.npz')
     meta=json.loads(weights.with_suffix('.json').read_bytes())
-    sdt=mode in ink_modes.SDT
-    if (meta['mode']!=mode or meta['schema']!=('studio/sdt-memory/1' if sdt else ink_release.PERSONAL) or
+    if (meta['mode']!=mode or meta['schema']!=ink_release.PERSONAL or
             sha256(weights.read_bytes()).hexdigest()!=meta['sha256'] or
-            (sdt and bool(meta['path_fit'])!=(mode=='sdt-ipad')) or
-            (mode in ink_release.OFFICIAL and meta['release']!=ink_release.VERSION)):
+            meta['release']!=ink_release.VERSION):
         raise ValueError('训练结果校验失败')
+    from handwriting.render import ink_r4_refs
+    ink_r4_refs.load(weights,mode,ink_r4_refs.stamp(weights))
     p.models.mkdir(parents=True,exist_ok=True)
     archive=p.models/'legacy'/(stem+'-'+uuid4().hex)
     done=[]
     with TemporaryDirectory(dir=p.models) as work:
-        for ext in ('.pt','.json'):
+        for ext in suffixes:
             name=stem+ext
             target=p.models/name
             if target.resolve()!=target:
@@ -199,7 +202,7 @@ def install_reference(p,mode,stage):
                 shutil.copy2(target,archive/name)
             shutil.copy2(stage/name,Path(work)/name)
         try:
-            for ext in ('.pt','.json'):
+            for ext in suffixes:
                 name=stem+ext
                 (Path(work)/name).replace(p.models/name)
                 done.append(name)
@@ -214,23 +217,10 @@ def install_reference(p,mode,stage):
 
 
 def train_reference(p,mode,progress,cancel,source=None):
-    root = profiles.BASE / 'shared_models'
-    required = ['ink24/native-scale.json']
-    if mode in ink_modes.SDT:
-        required += ['sdt-zh/generator.pth', 'sdt-zh/content.npz', 'sdt-zh/sha256.json']
-    else:
-        required += ['ink24/universal.pt', 'ink24/public-split.json', 'ink24/sha256.json']
-        if mode in ink_release.OFFICIAL:
-            required += ['active-ink.json', 'ink27/stroke26/release.json', 'ink27/stroke27/release.json']
-    if any(not (root / name).is_file() for name in required):
-        raise ValueError('请先按「模型说明」安装共享模型包，校验完成后重启工作室。')
-    module='inkmotion.train_studio_sdt' if mode in ink_modes.SDT else 'inkmotion.train_studio_ink'
-    if mode in ink_release.STEMS:
-        ink_release.require_casia()
-        enabled=ink_release.register()
-        if not enabled and (mode in ink_release.OFFICIAL or ink_modes.choices is not ink_release.choices):
-            raise ValueError('请从正式工作室启动并启用第 27 版共享模型')
-    args=[sys.executable,'-u','-X','utf8','-m',module,'--mode',mode]
+    if mode not in ink_release.OFFICIAL:
+        raise ValueError('未知的汉字训练模式')
+    ink_release.checked_renderer()
+    args=[sys.executable,'-u','-X','utf8','-m','handwriting.training.ink_r4_train','--mode',mode]
     if source:
         args+=['--source',str(Path(source).resolve())]
     cancel()
@@ -256,10 +246,6 @@ def train_reference(p,mode,progress,cancel,source=None):
         meta=install_reference(p,mode,Path(work))
         ink_modes.select(mode)
     return f"已启用 {ink_modes.NAMES[mode]}，训练参考 {meta['samples']} 字"
-
-
-def train_sdt(p,mode,progress,cancel,source=None):
-    return train_reference(p,mode,progress,cancel,source)
 
 
 def train_selected(config,modes,progress,cancel,*,sources=None):
@@ -291,13 +277,13 @@ def train_selected(config,modes,progress,cancel,*,sources=None):
     if profiles.current!=profile:
         raise ValueError('笔迹档案已切换，请重新启动训练')
     if selected:
-        ink_modes.select('ink27-ipad' if 'ink27-ipad' in selected else selected[0])
+        ink_modes.select('inkr4-ipad' if 'inkr4-ipad' in selected else selected[0])
     return done,failed
 
 
 def train(config,mode,progress,cancel,*,source=None):
     p=profiles.current
-    if mode in ink_modes.SDT or mode in ink_release.STEMS:
+    if mode in ink_release.STEMS:
         return train_reference(p,mode,progress,cancel,source)
     if mode not in ('全部','验证','英数'):
         raise ValueError('未知的训练任务')
@@ -319,7 +305,7 @@ def train(config,mode,progress,cancel,*,source=None):
     steps=options.get('steps')
     steps=steps if isinstance(steps,int) and low<=steps<=high else default
     batch=16 if options.get('batch')==16 else 32
-    args=[sys.executable,'-u','-m', 'handwriting.training.latin_model' if latin else 'handwriting.training.train_writer','--steps',str(steps)]
+    args=[sys.executable,'-u','-m','handwriting.training.latin_model' if latin else 'handwriting.training.train_writer','--steps',str(steps)]
     if not latin:
         args+=['--batch',str(batch)]
         if mode=='全部':
@@ -373,30 +359,32 @@ def train(config,mode,progress,cancel,*,source=None):
 def export_model(config,progress,cancel):
     scope=Access()
     files=[]
-    for stem in ('writer','latin',*ink_modes.SDT,*ink_release.STEMS.values()):
-        weights=scope.model_file(stem+'.pt')
+    personal=False
+    if not ink_modes.retired(scope.models) and not any(ink_release.personal_file(scope.profile,m) for m in ink_release.OFFICIAL):
+        stems=['writer']
+    else:
+        stems=[]
+    for stem in (*stems,'latin','latin-words',*ink_release.STEMS.values()):
+        r4=stem in ink_release.OFFICIAL
+        weights=scope.model_file(stem+('.npz' if r4 else '.pt'))
+        meta=scope.model_file(stem+'.json')
+        if r4 and (weights.is_file() or meta.is_file()):
+            from handwriting.render import ink_r4_refs
+            ink_release.require_personal(scope.profile,stem)
+            ink_r4_refs.load(weights,stem,ink_r4_refs.stamp(weights))
+            personal=True
         if weights.is_file():
             files.append(weights)
-            meta=scope.model_file(stem+'.json')
             if meta.is_file():
                 files.append(meta)
     if not files:
         raise ValueError('当前档案还没有可导出的模型')
-    note=('纸上工作室 · 本地 PyTorch 笔迹权重。请配合同版本程序和 assets 目录使用。'
-          '第四版还依赖部件字典 decomposition.json.gz 及 pen_structure、pen_components、'
-          'pen_nib 和 pen_pressure 模块。模型含个人笔迹的可复现轨迹，请妥善保管。')
-    dual=ink_modes.installed()
-    personal=any(p.stem in ink_release.STEMS.values() for p in files)
+    note=('纸上工作室 · 本地个人笔迹。请配合同版本工作室使用。'
+          '个人笔迹可能可还原，请妥善保管，勿公开分享。')
     if personal:
-        note+='\n独立的 24、27 个人配置含笔迹参考，需配套同版本工作室、共享模型和另行授权导入的本机 CASIA 训练库。'
-    if any(p.stem in ink_modes.SDT for p in files):
-        note+='\nSDT 静态和动态配置需配套本机 shared_models/sdt-zh 和 shared_models/ink24/native-scale.json。'
-    if dual:
-        note+=('\n含静态和动态两套个人单字参考数据，请勿公开分享。'
-               '通用模型还需本机 shared_models/ink24 中的权重、作者划分及另行授权导入的本机 CASIA 训练库。'
-               '共享权重 SHA-256 '+dual['shared_sha256'])
-        if 'ink27-ipad' in ink_modes.choices():
-            note+='\n第 27 轮另需同版本程序、shared_models/active-ink.json 和 shared_models/ink27。共享权重不在个人包内。'
+        note+=('\n纸上 · 墨忆 Ink Memory IM-S1-R4 包含本人的动态或静态参考。'
+               '生成时需要本机 shared_models/IM-S1-R4，不需要原始训练样本。'
+               '共享模型使用中科院自动化所 CASIA-OLHWDB 和 CASIA-HWDB 训练，不随个人包导出。')
     if config.assist:
         progress('AI 正在根据训练指标编写模型说明')
         try:
@@ -404,7 +392,7 @@ def export_model(config,progress,cancel):
         except ValueError as exc:
             progress('AI 说明生成失败，仍可导出本地模型。'+str(exc))
     cancel()
-    progress('打包权重及个人单字参考，不包含整页照片或密钥' if dual or personal else '打包权重和指标，不包含原图、笔记或密钥')
+    progress('打包权重及个人单字参考，不包含整页照片或密钥' if personal else '打包权重和指标，不包含原图、笔记或密钥')
     dest=ink_tools.destination('笔迹模型','zip',scope)
     with scope.new_file(dest) as output, zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as z:
         for path in files:

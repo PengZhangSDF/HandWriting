@@ -35,6 +35,8 @@ def sentence_example(task):
 
 class StudioTrainingTests(unittest.TestCase):
     def setUp(self):
+        from tests.r4_samples import synthetic_alphabet
+        synthetic_alphabet(self)
         tmp=TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name)
@@ -46,43 +48,43 @@ class StudioTrainingTests(unittest.TestCase):
         self.config=ink_ai.Config(assist=False)
         self.enterContext(patch("handwriting.render.ink_preload.selection"))
 
-    @patch.object(ink_release, "_registered", True)
-    @patch.dict(ink_modes.NAMES, ink_release.OFFICIAL)
     def test_selective_install(self):
         stage=self.root/"stage"
         stage.mkdir()
-        target=self.p.models/"ink27-ipad.pt"
-        def install(blob):
-            (stage/target.name).write_bytes(blob)
-            meta=dict(mode="ink27-ipad",schema=ink_release.PERSONAL,samples=6,
-                      release=ink_release.VERSION,sha256=sha256(blob).hexdigest())
-            (stage/"ink27-ipad.json").write_text(json.dumps(meta))
-            ink_training.install_reference(self.p,"ink27-ipad",stage)
-        install(b"first")
-        self.assertEqual(list(ink_modes.choices()),["ink27-ipad"])
+        import numpy as np
+        from handwriting.render import ink_r4_refs
+        mode="inkr4-ipad"
+        target=self.p.models/(mode+".npz")
+        def install(x):
+            refs={c:np.float32([[0,0,1,.1],[x,2,-1,.2]]) for c in "山水日月人天"}
+            ink_r4_refs.save(stage,mode,refs,"测试")
+            ink_training.install_reference(self.p,mode,stage)
+            return (stage/target.name).read_bytes()
+        first=install(1)
+        self.assertEqual(list(ink_modes.choices()),[mode])
         self.assertEqual(studio.tools.info()["汉字"]["samples"],6)
         sentinel=self.p.models/"writer.pt"
         sentinel.write_bytes(b"untouched")
-        install(b"second")
+        second=install(2)
         self.assertEqual(sentinel.read_bytes(),b"untouched")
-        self.assertEqual(target.read_bytes(),b"second")
-        self.assertEqual(next((self.p.models/"legacy").glob("*/ink27-ipad.pt")).read_bytes(),b"first")
+        self.assertEqual(target.read_bytes(),second)
+        self.assertEqual(next((self.p.models/"legacy").glob("*/inkr4-ipad.npz")).read_bytes(),first)
         (stage/target.name).write_bytes(b"bad")
         with self.assertRaises(ValueError):
-            ink_training.install_reference(self.p,"ink27-ipad",stage)
-        self.assertEqual(target.read_bytes(),b"second")
+            ink_training.install_reference(self.p,mode,stage)
+        self.assertEqual(target.read_bytes(),second)
 
     def test_queue(self):
         with patch.object(ink_training,"train",side_effect=[ValueError("缺样本"),"ok","ok"]) as run, \
                 patch.object(ink_modes,"select") as select:
-            modes=["photo","ink27-ipad","英数","英数"]
+            modes=["inkr4-photo","inkr4-ipad","英数","英数"]
             log=[]
             cancel=lambda:None
             done,errors=ink_training.train_selected(self.config,modes,log.append,cancel,
                                                    sources={"photo":"photos","ipad":"paths"})
-            self.assertEqual(done,["ink27-ipad","英数"])
+            self.assertEqual(done,["inkr4-ipad","英数"])
             self.assertEqual(len(errors),1)
-            select.assert_called_once_with("ink27-ipad")
+            select.assert_called_once_with("inkr4-ipad")
             self.assertEqual(run.call_args_list,[
                 call(self.config,key,log.append,cancel,source=source)
                 for key,source in zip(modes,["photos","paths",None])])
@@ -148,7 +150,7 @@ class StudioTrainingTests(unittest.TestCase):
     def test_training_requires_review_and_matching_profile(self):
         from pencil.collection import commit
         from pencil.sentence_alignment import save_alignment
-        from inkmotion.train_studio_ink import load_examples
+        from handwriting.training.ink_r4_train import collect as load_examples
         task=dict(ink_recorder.sentence_progress(self.p),profile=self.p.id)
         folder=self.p.root/"pencil"/"recordings"
         commit(folder,sentence_example(task),sentences="sentence",profile=self.p.id)
@@ -156,31 +158,31 @@ class StudioTrainingTests(unittest.TestCase):
         cuts=[dict(stroke_index=i,point_index=0) for i in range(1,len(task["text"]))]
         save_alignment(name,cuts,root=self.p.root)
         with self.assertRaisesRegex(ValueError,"复核整句"):
-            load_examples(self.p,"ink27-ipad")
+            load_examples(self.p,"inkr4-ipad")
         save_alignment(name,cuts,root=self.p.root,reviewed=True,overwrite=True)
-        for mode in ("ink27-ipad","sdt-photo"):
+        for mode in ("inkr4-ipad","inkr4-photo"):
             refs,_=load_examples(self.p,mode)
             self.assertEqual(set(refs),set(task["text"]))
-            self.assertTrue(all((e.lines is not None)==mode.endswith("ipad") for e in refs.values()))
+            self.assertTrue(all((e.shape[1]==4)==mode.endswith("ipad") for e in refs.values()))
         foreign=profiles.Profile("foreign","另一份",self.p.root)
         with self.assertRaisesRegex(ValueError,"复核整句"):
-            load_examples(foreign,"ink27-ipad")
+            load_examples(foreign,"inkr4-ipad")
         path=folder/"sentences"/name
         path.write_bytes(path.read_bytes()+b" ")
         with self.assertRaisesRegex(ValueError,"复核整句"):
-            load_examples(self.p,"ink27-ipad")
+            load_examples(self.p,"inkr4-ipad")
 
     def test_existing_sentence_batch(self):
         from pencil.collection import commit
         from pencil.sentence_alignment import records,save_alignment
-        from inkmotion.train_studio_ink import load_examples
+        from handwriting.training.ink_r4_train import collect as load_examples
         folder=self.p.root/"pencil"/"recordings"
         task=ink_recorder.sentence_progress(self.p)
         commit(folder,sentence_example(task),sentences=True)
         self.assertEqual(ink_recorder.sentence_progress(self.p)["index"],1)
         cuts=[dict(stroke_index=i,point_index=0) for i in range(1,len(task["text"]))]
         save_alignment("line-0001.json",cuts,root=self.p.root,reviewed=True)
-        self.assertEqual(set(load_examples(self.p,"ipad")[0]),set(task["text"]))
+        self.assertEqual(set(load_examples(self.p,"inkr4-ipad")[0]),set(task["text"]))
         # A later batch shares this directory but must not affect the first 40.
         (folder/"sentences"/"line-0041.json").write_text("{}")
         self.assertEqual(len(records(root=self.p.root,limit=40)),1)
@@ -238,27 +240,45 @@ class StudioTrainingTests(unittest.TestCase):
             panel.close()
             app.processEvents()
 
+    def test_no_shared_models_still_allows_capture(self):
+        app = studio.QApplication.instance() or studio.QApplication([])
+        with (patch.object(ink_ai, "SETTINGS", self.root / "settings.json"),
+              patch.object(ink_release, "STORE", self.root / "missing"),
+              patch.dict(os.environ, {"PENCIL_PUBLIC_ORIGIN": ""})):
+            win = studio.Studio()
+            try:
+                self.assertTrue(any("墨忆 R4 暂不可用" in line for line in win.logs))
+                self.assertEqual(win.tablet.session.server.server_address[0], "127.0.0.1")
+                with self.assertRaisesRegex(ValueError, "请先.*安装"):
+                    ink_training.train_reference(self.p, "inkr4-photo", print, lambda: None)
+            finally:
+                win.close()
+                app.processEvents()
+
     def test_controls_and_session(self):
         app=studio.QApplication.instance() or studio.QApplication([])
         self.enterContext(patch.object(ink_ai,"SETTINGS",self.root/"settings.json"))
         self.enterContext(patch.object(ink_recorder,"addresses",return_value=[("127.0.0.1","测试")]))
         win=studio.Studio()
         self.addCleanup(win.close)
-        self.assertEqual(win.selected_models(),("ink27-ipad","英数"))
-        self.assertEqual(win.model_checks["ink27-ipad"].text(), "纸上 · 墨忆 27（动态）")
-        self.assertIn("Ink Memory", win.model_checks["ink27-ipad"].accessibleName())
+        self.assertEqual(win.selected_models(),("inkr4-ipad","英数"))
+        self.assertEqual(win.model_checks["inkr4-ipad"].text(), "纸上 · 墨忆 R4（动态）")
+        self.assertIn("Ink Memory", win.model_checks["inkr4-ipad"].accessibleName())
         with patch.object(win.tablet, "open_devices") as devices:
             win.guide.anchorClicked.emit(studio.QUrl("pencil/devices.html"))
             win.guide.anchorClicked.emit(studio.QUrl("other.html"))
             devices.assert_called_once_with()
-        self.assertEqual(set(win.model_checks),set(ink_training.TARGETS))
+        self.assertEqual(set(win.model_checks),{"inkr4-ipad","inkr4-photo","英数"})
         for box in win.model_checks.values():
             box.setChecked(False)
         self.assertFalse(win.train_button.isEnabled())
-        win.model_checks["sdt-photo"].setChecked(True)
+        win.model_checks["inkr4-photo"].setChecked(True)
         self.assertTrue(win.train_button.isEnabled())
-        self.assertEqual(win.selected_models(),("sdt-photo",))
-        self.assertFalse(win.sdt_custom.isHidden())
+        self.assertEqual(win.selected_models(),("inkr4-photo",))
+        self.assertFalse(win.custom_source.isHidden())
+        win.model_checks["英数"].setChecked(True)
+        win.model_checks["inkr4-photo"].setChecked(False)
+        self.assertTrue(win.custom_source.isHidden())
         first=win.tablet.session
         def status(session):
             addr=urlsplit(session.url)

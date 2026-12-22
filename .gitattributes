@@ -12,3 +12,5 @@
 *.sha256 text eol=lf
 *.cu text eol=lf
 *.png binary
+
+*.zlib binary

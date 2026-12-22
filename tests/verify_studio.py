@@ -72,12 +72,13 @@ def check_tools(root):
         assert box.outputs[-1].read_text('utf8')=='测试'
         output=training.export_model(ai.Config(),lambda s:None,lambda:None)
         with zipfile.ZipFile(output) as z:
-            modes=('sdt-photo','sdt-ipad',*studio.ink_release.STEMS.values())
-            expected={mode+ext for mode in modes for ext in ('.pt','.json')}
-            assert set(z.namelist()) <= {'writer.pt','latin.pt','writer.json','latin.json','使用说明.txt'} | expected
+            modes=studio.ink_release.STEMS.values()
+            expected={mode+suffix for mode in modes for suffix in ('.npz','.json')}
+            assert set(z.namelist()) <= {'writer.pt','latin.pt','writer.json','latin.json',
+                                        'latin-words.pt','latin-words.json','使用说明.txt'} | expected
             for mode in modes:
-                if (profiles.current.models/(mode+'.pt')).is_file():
-                    assert {mode+'.pt',mode+'.json'} <= set(z.namelist())
+                if (profiles.current.models/(mode+'.npz')).is_file():
+                    assert {mode+'.npz',mode+'.json'} <= set(z.namelist())
             assert z.testzip() is None
         responses=iter([{'tool':'read_file','args':{'file':1}},
                         {'tool':'render','args':{'file':1,'blocks':blocks}},
@@ -164,12 +165,12 @@ def check_gallery_settings(root):
         assert ordinary.close()
         path.write_text('{"size":42,"ink":"bad","weight":999,"paper":false}',encoding='utf8')
         partial=studio.Studio()
-        assert [s.value() for s in partial.sliders[:2]]==[42,25]
+        assert [s.value() for s in partial.sliders[:2]]==[42,0]
         assert partial.ink=='#000000' and partial.paper.currentIndex()==1
         assert partial.close()
         path.write_text('{',encoding='utf8')
         fallback=studio.Studio()
-        assert [s.value() for s in fallback.sliders]==[45,25,114,120,0,150]
+        assert [s.value() for s in fallback.sliders]==[45,0,114,120,0,150]
         assert fallback.close() and path.read_text('utf8')=='{'
 
 

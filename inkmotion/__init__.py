@@ -1,2 +1,2 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Shared handwriting engines for the desktop studio."""
+"""Stroke geometry, tablet recordings, alignment and print scale for the studio."""

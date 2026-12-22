@@ -1,118 +1,85 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Check, install or package only the shared runtime files for this release."""
+"""Verify or install the pinned, separate IM-S1-R4 folder using only the standard library."""
 import argparse
 import hashlib
+import json
+import os
 from pathlib import Path
 import tempfile
-from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = Path(__file__).with_name("shared_models.sha256")
 STORE = ROOT / "shared_models"
-
-
-# Local data is never a distributable asset, even if accidentally listed
-# in the model manifest. These digests also pin the local import format.
-CASIA = {
-    "train/data.mdb": "3ad97c3a4c38bd0b84511e09c16781fee42db5aa6b322c43a4d09abb5df922b9",
-    "record-index.npz": "c95817801410d386930e1627059bb2135b90ed0381b11260c3729cf5836617be",
-}
-RUNTIME_FILES = {
-    "active-ink.json", "ink24/native-scale.json", "ink24/public-split.json",
-    "ink24/sha256.json", "ink24/universal.pt", "ink27/sha256.json",
-    "ink27/stroke26/release.json", "ink27/stroke27/release.json",
-    "sdt-zh/content.npz", "sdt-zh/generator.pth", "sdt-zh/sha256.json",
-    *("ink27/stroke26/" + stem + ".pt" for stem in (
-        "anchor-stats", "arc-stats", "atlas", "fragments", "junction", "local",
-        "passages", "population", "ribbon", "sequence", "utility", "warp")),
-    *("ink27/stroke27/" + stem + ".pt" for stem in (
-        "bend", "conditional", "field", "gesture", "habit-stats", "habit",
-        "map-stats", "pieces", "visual")),
+RELEASE = "IM-S1-R4"
+FILE_COUNT = 14060
+MANIFEST = RELEASE + "/files.json"
+PINNED = {
+    MANIFEST: "fa0731626eae22aaf335e55b35b76e8b7d480be3012a23d87167f3e11df4246f",
+    "active-ink.json": "16656168f1d305b7f466f540503ae19c478b17f48abe9b37775bfc7d456ec0b9",
+    "layout/native-scale.json": "f06e6f18a99ea9e54ef2486815ae3094e6c98ee06c4ef1c25ed66207462690b3",
 }
 
 
-def entries():
-    seen = set()
-    for line in MANIFEST.read_text("utf8").splitlines():
-        digest, name = line.split("  ")
-        if name not in RUNTIME_FILES or name in seen or digest in CASIA.values():
-            raise ValueError(f"拒绝未授权或重复的模型包条目。{name}")
-        seen.add(name)
-        yield name, digest
-    if seen != RUNTIME_FILES:
-        raise ValueError("共享模型清单不完整。")
+def local(folder, name):
+    path = folder / name
+    if not path.is_relative_to(folder) or path.resolve() != path or not path.is_file():
+        raise ValueError(f"缺少文件或路径发生重定向。{name}")
+    return path
 
 
-def transfer(source, dest, expected, name):
-    digest = hashlib.sha256()
-    while block := source.read(4 * 1024 * 1024):
-        digest.update(block)
-        if dest is not None:
-            dest.write(block)
-    if digest.hexdigest() != expected:
-        raise ValueError(f"SHA-256 校验失败，文件可能损坏或版本不符。{name}")
+def entries(folder):
+    # Authenticate the complete manifest before using its paths. Never walk
+    # an installation, profiles or an adjacent database to decide what to copy.
+    raw = local(folder, MANIFEST).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != PINNED[MANIFEST]:
+        raise ValueError("R4 文件清单不匹配，请核对模型版本。")
+    info = json.loads(raw)
+    if info["version"] != RELEASE or len(info["files"]) != FILE_COUNT:
+        raise ValueError("R4 文件清单版本或数量不符。")
+    yield from PINNED.items()
+    for name, digest in info["files"].items():
+        yield RELEASE + "/" + name, digest
 
 
-def verify(folder):
-    for name, digest in entries():
-        path = folder / name
-        if not path.is_file():
-            raise ValueError(f"缺少 {path}，请安装配套模型包。")
+def check(source, dest=None):
+    source = Path(os.path.abspath(source))
+    count = 0
+    for name, expected in entries(source):
+        path = local(source, name)
         with path.open("rb") as src:
-            transfer(src, None, digest, name)
+            if dest is None:
+                digest = hashlib.file_digest(src, "sha256")
+            else:
+                target = dest / name
+                target.parent.mkdir(exist_ok=True, parents=True)
+                digest = hashlib.sha256()
+                with target.open("xb") as out:
+                    while block := src.read(4 * 1024 * 1024):
+                        digest.update(block)
+                        out.write(block)
+        if digest.hexdigest() != expected:
+            raise ValueError(f"SHA-256 校验失败。{name}")
+        count += 1
+        if count % 3000 == 0:
+            print(f"已校验 {count} 个文件", flush=True)
+    return count
 
 
-def package(folder, archive):
-    # Never enumerate a workspace or follow a link to a personal file.
-    if archive.resolve().is_relative_to(ROOT):
-        raise ValueError("请将网盘包保存在 Git 仓库外。")
-    folder = folder.resolve()
-    with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
-        target = Path(tmp) / "models.zip"
-        with ZipFile(target, "x", ZIP_DEFLATED, compresslevel=1) as z:
-            for name, digest in entries():
-                path = folder / name
-                if path != path.resolve() or not path.is_file():
-                    raise ValueError(f"文件缺失或为链接。{name}")
-                with path.open("rb") as src, z.open("shared_models/" + name, "w", force_zip64=True) as dest:
-                    transfer(src, dest, digest, name)
-        if archive.exists():
-            raise FileExistsError(archive)
-        target.rename(archive)
-
-
-def install(archive, folder=STORE):
-    if folder.exists():
-        raise ValueError(f"请先移走已有目录，避免覆盖。{folder}")
-    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
-        staging = Path(tmp) / "shared_models"
-        with ZipFile(archive) as z:
-            if sorted(z.namelist()) != sorted("shared_models/" + name for name, _ in entries()):
-                raise ValueError("模型包的文件列表与本版不一致。")
-            for name, digest in entries():
-                path = staging / name
-                path.parent.mkdir(exist_ok=True, parents=True)
-                with z.open("shared_models/" + name) as src, path.open("xb") as dest:
-                    transfer(src, dest, digest, name)
+def install(source, folder=STORE):
+    if folder.exists() or folder.is_symlink():
+        raise ValueError("目标已存在。请先关闭工作室，备份并移走旧的 shared_models 文件夹。")
+    with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
+        staging = Path(temp) / "shared_models"
+        count = check(source, staging)
         staging.rename(folder)
+    return count
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="安装或校验共享模型。无参数时检查已安装的文件。")
-    action = parser.add_mutually_exclusive_group()
-    action.add_argument("--install", type=Path, metavar="ZIP", help="校验后安装到 shared_models/")
-    action.add_argument("--pack", type=Path, metavar="ZIP", help="仅将清单内的文件打包到仓库外")
-    parser.add_argument("--source", type=Path, default=STORE, help="校验或打包的 shared_models 目录")
+    parser = argparse.ArgumentParser(description="本地校验或安装 IM-S1-R4，不下载或上传任何文件。")
+    parser.add_argument("--install", type=Path, metavar="DIR", help="已获授权的 R4 shared_models 文件夹")
     args = parser.parse_args()
     try:
-        if args.install:
-            install(args.install)
-        elif args.pack:
-            package(args.source, args.pack)
-        else:
-            verify(args.source)
-    except (OSError, ValueError, BadZipFile) as exc:
+        count = install(args.install) if args.install else check(STORE)
+    except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
-    print(f"共享模型校验通过，共 {len(dict(entries()))} 个文件，不含 CASIA 数据库。")
-    if not args.pack:
-        print("SDT 可单独使用。墨忆 24、27 另需本机数据，请按「模型说明」运行 python -m tools.casia。")
+    print(f"{RELEASE} 校验通过，共 {count} 个文件。")

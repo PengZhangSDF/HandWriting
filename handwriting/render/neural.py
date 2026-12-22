@@ -4,7 +4,6 @@ import random
 from handwriting import profiles
 from functools import lru_cache
 from pathlib import Path
-from handwriting import PROJECT_ROOT
 
 import cv2
 import numpy as np
@@ -14,7 +13,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-BASE = PROJECT_ROOT
+BASE = profiles.BASE
 FONTS = [BASE / "assets" / (name + ".ttf") for name in
          ("long-cang", "ma-shan-zheng", "zhi-mang-xing")]
 LATIN = BASE / "assets" / "patrick-hand.ttf"
@@ -190,8 +189,7 @@ def load_model(path,stamp):
             from handwriting.pen import pen_model
             net.paths=pen_model.restore(state['pen'],dev)
         if 'universal_ink' in state:
-            from inkmotion.studio_ink import StudioInk
-            net.universal_ink=StudioInk(state['universal_ink'])
+            raise ValueError('旧双输入档案需要先迁移到墨忆 R4')
         return net.eval().to(dev),state["styles"].to(dev)
     except torch.cuda.OutOfMemoryError:
         raise
@@ -209,23 +207,13 @@ def _profile(profile):
 
 def line_style(net,ink_mode=None):
     from handwriting.render import ink_modes
-    mode=ink_mode or ink_modes.current()
-    if mode in ink_modes.R27:
-        # Use a shared layout prior. Per-character reference sizes must not
-        # reveal the target when a word overlaps with the input alphabet.
-        from inkmotion.studio_scale import layout
-        return layout(None,{})
-    base=None
+    mode=ink_modes.normalize(ink_mode or ink_modes.current())
+    if mode in ink_modes.STANDARD:
+        from handwriting.render.ink_personal import layout
+        return layout()
     if net is not None and net.paths:
-        base=getattr(net.paths[0],'adaptive',{}).get('layout')
-    if mode in ink_modes.SDT:
-        from inkmotion.studio_sdt import decoder
-        from inkmotion.studio_scale import layout
-        return layout(base,decoder(OUT,mode).scale)
-    if mode in ink_modes.STANDARD and hasattr(net,'universal_ink'):
-        from inkmotion.studio_scale import layout
-        return layout(base,net.universal_ink.sizes(mode))
-    return base
+        return getattr(net.paths[0],'adaptive',{}).get('layout')
+    return None
 
 
 def _latin_style(net,ink_mode=None):
@@ -254,10 +242,12 @@ def generate(text,seed,path=None,*,use_pen=True,tiles_only=False,ink_mode=None):
     from handwriting.render import hand_layout
     from handwriting.render import ink_modes
     modern=use_pen and path==CHECKPOINT
-    mode=ink_mode or (ink_modes.current() if modern else None)
-    shared_27=mode in ink_modes.R27
-    if shared_27 and (not modern or mode not in ink_modes.choices()):
-        raise ValueError("请先安装第 27 代共享模型并训练当前档案")
+    mode=ink_modes.normalize(ink_mode or (ink_modes.current() if modern else None))
+    if mode in ink_modes.STANDARD:
+        if not modern:
+            raise ValueError("请从当前个人档案使用墨忆 R4")
+        from handwriting.render import ink_personal
+        return ink_personal.generate(text,seed,mode=mode,tiles_only=tiles_only)
     labels=[c for c in (text.translate(hand_layout.MAP) if modern else text) if not c.isspace()]
     if not labels:
         raise ValueError("请输入文字")
@@ -269,21 +259,7 @@ def generate(text,seed,path=None,*,use_pen=True,tiles_only=False,ink_mode=None):
             if any(c in alphabet for c in labels) and not latin_model.CHECKPOINT.is_file():
                 raise FileNotFoundError("当前档案缺少英数模型，请在「模板与训练」导入并训练英数专项表")
         net=None
-        han_labels=[c for c in labels if c not in alphabet]
-        universal={}
-        if use_pen and mode in ink_modes.SDT and han_labels:
-            from inkmotion.studio_sdt import decoder as sdt_decoder
-            universal=sdt_decoder(path.parent,mode).generate(han_labels)
-        if shared_27 and han_labels:
-            from handwriting.render.ink_release import generate_tiles
-            from inkmotion.preview_ink26 import reference_decoder
-            decoder=reference_decoder(path,path.stat().st_mtime_ns)
-            universal=generate_tiles(decoder,[c for c in han_labels if han(c)],mode.split('-')[1])
-            # No legacy network or per-writer pen adapter for uncovered glyphs.
-            for c in dict.fromkeys(han_labels):
-                if c not in universal:
-                    universal[c]=glyph(c)
-        elif any(c not in universal for c in han_labels) or (modern and han_labels and path.is_file()):
+        if any(c not in alphabet for c in labels):
             if not path.is_file():
                 raise FileNotFoundError("当前档案缺少汉字模型，请在「模板与训练」导入并训练汉字表")
             net,styles=load_model(path,path.stat().st_mtime_ns)
@@ -307,19 +283,10 @@ def generate(text,seed,path=None,*,use_pen=True,tiles_only=False,ink_mode=None):
             medians=pen_model.medians()
         else:
             medians={}
-        # The accepted decoder receives only the current profile's references.
-        # Keep the prior renderer for unsupported glyphs and explicit legacy mode.
-        decoder=getattr(net,'universal_ink',None) if use_pen else None
-        if decoder is not None and mode not in ink_modes.SDT:
-            mode=mode or decoder.bundle['default']
-            chars=[c for c in labels if c in medians and c not in alphabet]
-            universal=decoder.generate(chars,mode)
-        elif ink_mode in ink_modes.STANDARD and net is not None:
-            raise ValueError("当前档案未安装静态和动态双输入模型")
         for start in range(0,len(labels),32):
             group=labels[start:start+32]
-            path_chars=[c for c in group if c in medians and c not in alphabet and c not in universal]
-            others=[c for c in group if c not in medians and c not in alphabet and c not in universal]
+            path_chars=[c for c in group if c in medians and c not in alphabet]
+            others=[c for c in group if c not in medians and c not in alphabet]
             symbols=[c for c in group if c in alphabet]
             if symbols:
                 letters=iter(latin_model.predict(symbols,rng))
@@ -332,7 +299,7 @@ def generate(text,seed,path=None,*,use_pen=True,tiles_only=False,ink_mode=None):
                 strength=inputs.new_tensor([1. if han(c) else .28 for c in others]).view(-1,1,1,1)
                 pred,_=net(inputs,cond,strength)
                 raster=iter(pred[:,0].mul(255).round().byte().cpu().numpy())
-            batches.extend(next(letters) if c in alphabet else universal[c].copy() if c in universal
+            batches.extend(next(letters) if c in alphabet
                            else next(pen) if c in medians else next(raster) for c in group)
     except torch.cuda.OutOfMemoryError as err:
         raise RuntimeError("显存不足，请关闭其他占用显存的程序再试") from err

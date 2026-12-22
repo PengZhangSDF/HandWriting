@@ -27,15 +27,18 @@ const proc = spawn("python",["-X","utf8","-u","-c",[
   "  assert doc['source']=='web-pointer' and doc['canvas']['unit']=='css-px'",
   "  assert doc['sentence']['profile']==p.id and doc['sentence']['index']==i",
   " from handwriting.training import ink_training, latin_model",
-  " from inkmotion.train_studio_ink import load_examples",
+  " from handwriting.training.ink_r4_train import collect as load_examples",
   " assert ink_training.inventory()['missing']==''",
   " bank=latin_model.collect()",
   " assert len(bank)==100 and all(latin_model.place(c,a[0]).max()>128 for c,a in bank.items())",
-  " refs,_=load_examples(p,'ink27-ipad')",
+  " from tests.r4_samples import CJK",
+  " from handwriting.render import ink_r4_refs",
+  " ink_r4_refs.alphabet=lambda: CJK",
+  " refs,_=load_examples(p,'inkr4-ipad')",
   " assert refs.keys()==set(rows[0]['text']+''.join(r['text'] for r in ink_recorder.records(p,'han')))",
-  " assert all(e.lines and e.sensors for e in refs.values())",
-  " flat,_=load_examples(p,'photo')",
-  " assert flat.keys()==refs.keys() and all(e.lines is None and e.full_photo.any() for e in flat.values())"
+  " assert all(e.shape[1]==4 for e in refs.values())",
+  " flat,_=load_examples(p,'inkr4-photo')",
+  " assert flat.keys()==refs.keys() and all(e.shape==(96,96) and e.any() for e in flat.values())"
 ].join("\n")],{cwd:require("node:path").dirname(__dirname),stdio:["pipe","pipe","inherit"]});
 
 async function checkDevices(p, errors) {

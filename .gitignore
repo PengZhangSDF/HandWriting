@@ -95,3 +95,10 @@ node_modules/
 !/examples/photo/日.png
 !/examples/photo/木.png
 !/examples/photo/田.png
+
+# Standalone R4 runtime, statistics and user exports
+IM-S1-R4/
+*.ims
+*.pyd
+*.dll
+*.exe

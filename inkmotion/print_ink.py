@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Keep model strokes available for layout without changing the 96px evidence."""
 import math
+
 import numpy as np
+
 from .geometry import render
 
 
 def taper_stroke(points, nib):
-    """Subtle print-only variation for constant-width SDT, not sensed pressure."""
+    """Add subtle print-only width variation to constant-width strokes."""
     # Insert samples on the original segments to retain every corner. Compute
     # attack, release and change in direction in distance units, not point IDs.
     distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]

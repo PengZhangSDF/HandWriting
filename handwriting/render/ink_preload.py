@@ -1,92 +1,244 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Background warm-up for the installed R27 studio. Keep Qt and torch on separate paths."""
-from collections import OrderedDict
-from concurrent.futures import CancelledError, ThreadPoolExecutor
-from dataclasses import dataclass
-from functools import wraps
-import logging
+"""Per-process R4 connection shared by background warm-up and real previews."""
+from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
+from threading import RLock, Thread, Timer, current_thread, main_thread
 from pathlib import Path
+import atexit
+import io
+import json
+import logging
+import os
+import struct
+import subprocess
 import sys
-from threading import current_thread, main_thread
 
-from handwriting.render import ink_modes
-from handwriting.render import ink_release
 from handwriting import profiles
+from handwriting.render import ink_release
 
 LOG = logging.getLogger(__name__)
+_LOCK = RLock()
+_process = _pool = _pending = _selected = None
+_errors = deque(maxlen=6)
+_cache = OrderedDict()
+_counts = ()
+_MAX = 64 * 1024 * 1024
+_requested = 'cpu'
+_fallback = ''
+_device = {}
 
 
-@dataclass(frozen=True)
-class Source:
-    path: Path
-    mode: str
-    stamp: int
-    metadata: int | None
-
-    @classmethod
-    def selected(cls, profile, mode):
-        if mode not in ink_release.OFFICIAL:
-            return None
-        path = ink_release.personal_file(profile, mode)
-        metadata = None
-        if path is not None:
-            metadata = path.with_suffix('.json').stat().st_mtime_ns
-        else:
-            path = profile.models / 'writer.pt'
-            if not ink_modes.local_file(path):
-                return None
-        return cls(path, mode, path.stat().st_mtime_ns, metadata)
-
-    def decoder(self):
-        # Use exactly the same cached instances and revision keys as both hosts.
-        if self.metadata is None:
-            from inkmotion.preview_ink26 import reference_decoder
-            return reference_decoder(self.path, self.stamp)
-        from handwriting.render import ink_personal
-        return ink_personal.load(self.path, self.mode, (self.stamp, self.metadata))
+class _CudaFailure(RuntimeError):
+    pass
 
 
-_pool = None
-_selected = None
-_pending = None
+def configure(backend):
+    """Choose a worker for this studio process. CPU is always the default."""
+    global _requested, _fallback, _device, _selected, _counts
+    if backend not in ('cpu', 'cuda'):
+        raise ValueError('R4 仅支持 cpu 或 cuda')
+    with _LOCK:
+        if backend == _requested and not _fallback:
+            return
+        _stop()
+        _cache.clear()
+        _selected = None
+        _counts = ()
+        _requested, _fallback, _device = backend, '', {}
 
 
-def after_preload(inputs):
-    """Let an immediate studio preview reuse the same decoder, even on a cold miss."""
-    @wraps(inputs)
-    def ready(text, *args, **kwargs):
-        future = _pending
-        if (future is not None and not future.done() and current_thread() is not main_thread()
-                and any('\u3400' <= c <= '\u9fff' for c in text)):
-            try:
-                future.result()
-            except CancelledError:
-                pass
-        return inputs(text, *args, **kwargs)
-    return ready
+def backend_status():
+    """Nonblocking snapshot for the UI, even while inference holds _LOCK."""
+    info = _device
+    active = 'cpu' if _requested == 'cpu' or _fallback else 'pending'
+    return dict(requested=_requested, active='cuda' if info else active,
+                name=info.get('name', ''), calls=dict(info.get('calls', {})),
+                workspace=info.get('workspace', 0), reason=_fallback)
 
 
-def _shutdown():
-    global _selected, _pool, _pending
-    _selected = _pending = None
-    if _pool is not None:
-        _pool.shutdown(wait=False, cancel_futures=True)
-        _pool = None
+def _drain(stream, messages):
+    with stream:
+        for line in stream:
+            messages.append(line.decode('utf8', 'replace').strip()[:260])
+
+
+def _start(cuda=False):
+    global _process, _errors
+    root = ink_release.checked_renderer()
+    script = Path(__file__).with_name('ink_r4_worker.py').resolve()
+    env = {k:v for k,v in os.environ.items() if k.upper() in
+           ('SYSTEMROOT','WINDIR','TEMP','TMP','SYSTEMDRIVE','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE')}
+    env.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1',
+               PATH=os.pathsep.join((str(root/'runtime'), str(Path(env['SYSTEMROOT'])/'System32'))))
+    _process = subprocess.Popen(
+        [str(root/'runtime/python.exe'), '-B', '-I', '-u', '-X', 'utf8', str(script)]
+        + (['--cuda'] if cuda else []),
+        cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    _errors = deque(maxlen=6)
+    Thread(target=_drain, args=(_process.stderr, _errors), daemon=True, name='R4 diagnostics').start()
+
+
+def _stop():
+    global _process, _device
+    _device = {}
+    child, _process = _process, None
+    if child is None:
+        return
+    if child.poll() is None:
+        child.terminate()
+    try:
+        child.wait(timeout=4)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+    for stream in (child.stdin, child.stdout):
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+
+def _request(mode, text, refs):
+    import numpy as np
+    global _fallback
+    payload = io.BytesIO()
+    np.savez(payload, mode=mode, text=text, **refs)
+    raw = payload.getvalue()
+    if len(raw) > _MAX:
+        raise ValueError('个人参考组过大，请减少异常密集的笔迹点')
+    cuda = _requested == 'cuda' and not _fallback
+    try:
+        return _exchange(raw, text, cuda)
+    except _CudaFailure as exc:
+        # Discard the failed process, all partially evaluated contexts and
+        # completed GPU tiles. Replay the original bytes exactly once on CPU.
+        _stop()
+        _cache.clear()
+        _fallback = str(exc)[:240] or 'CUDA 进程异常退出'
+        LOG.warning('墨忆 R4 已回退到 CPU 推理。%s', _fallback)
+        return _exchange(raw, text, False)
+
+
+def _exchange(raw, text, cuda):
+    import numpy as np
+    global _counts, _device, _fallback
+    if _process is None or _process.poll() is not None:
+        _stop()
+        _start(cuda)
+    child = _process
+    clock = Timer(240, child.kill)
+    clock.daemon = True
+    clock.start()
+    try:
+        child.stdin.write(struct.pack('<I', len(raw)) + raw)
+        child.stdin.flush()
+        head = child.stdout.read(4)
+        if len(head) != 4:
+            raise EOFError('推理进程提前关闭')
+        size, = struct.unpack('<I', head)
+        if not 0 < size <= _MAX:
+            raise ValueError('推理返回长度无效')
+        packet = child.stdout.read(size)
+        if len(packet) != size:
+            raise EOFError('推理数据不完整')
+        with np.load(io.BytesIO(packet), allow_pickle=False) as z:
+            if cuda and 'gpu_error' in z.files:
+                raise _CudaFailure(str(z['gpu_error'].item()))
+            if 'error' in z.files:
+                raise ValueError(str(z['error'].item()))
+            meta = {'counts', 'cuda'} if cuda else {'counts'}
+            if set(z.files) != set(text) | meta:
+                raise ValueError('返回字表不匹配')
+            _counts = tuple(int(x) for x in z['counts'])
+            images = {c:z[c] for c in text}
+            if any(im.shape != (384,384) or im.dtype != np.uint8 or not im.any() for im in images.values()):
+                if cuda:
+                    raise _CudaFailure('CUDA 返回字图异常')
+                raise ValueError('返回字图异常')
+            if cuda:
+                status = json.loads(str(z['cuda'].item()))
+                if 'unavailable' in status:
+                    _cache.clear()
+                    _fallback = status['unavailable']
+                    _device = {}
+                    LOG.warning('墨忆 R4 已回退到 CPU 推理。%s', _fallback)
+                else:
+                    _device = status
+            return images
+    except (OSError, EOFError, ValueError, KeyError) as exc:
+        _stop()
+        reason = _errors[-1] if _errors and isinstance(exc, (EOFError, OSError)) else str(exc)
+        if cuda and isinstance(exc, (EOFError, OSError)):
+            raise _CudaFailure(reason) from exc
+        raise ValueError('墨忆 R4 推理未完成，请检查独立包和当前个人参考。' + reason) from exc
+    finally:
+        clock.cancel()
+
+
+def images(path, mode, chars):
+    """Cache by content, never by profile name or label alone."""
+    from handwriting.render import ink_r4_refs as refs
+    with _LOCK:
+        ink_release.manifest()
+        stamp = refs.stamp(path)
+        digest, data = refs.load(path, mode, stamp)
+        out = {}
+        pending = []
+        trying_cuda = _requested == 'cuda' and not _fallback
+        chars = tuple(dict.fromkeys(chars))
+        for c in chars:
+            key = (mode, digest, c)
+            if key in _cache:
+                _cache.move_to_end(key)
+                out[c] = _cache[key]
+            elif c in refs.alphabet():
+                pending.append(c)
+        if pending or not chars:
+            for targets, examples in refs.groups(data, pending):
+                for i in range(0, max(1,len(targets)), 32):
+                    chunk = _request(mode.split('-')[-1], targets[i:i+32], examples)
+                    replay = trying_cuda and bool(_fallback) and bool(out)
+                    trying_cuda = trying_cuda and not _fallback
+                    for c, image in chunk.items():
+                        image.setflags(write=False)
+                        out[c] = _cache[mode, digest, c] = image
+                        if len(_cache) > 384:
+                            _cache.popitem(last=False)
+                    if replay:
+                        # GPU failed after a cache hit or an earlier batch.
+                        # Rebuild on CPU, reusing only the completed CPU chunk.
+                        return images(path, mode, chars)
+        if stamp != refs.stamp(path):
+            raise ValueError('生成期间个人参考发生变化，请重新预览')
+        return out
+
+
+def _warm(source):
+    if source is not _selected:
+        return
+    path, mode, _ = source
+    try:
+        images(path, mode, '')
+    except Exception:
+        LOG.warning('墨忆 R4 预加载未完成，预览时重试', exc_info=True)
 
 
 def selection(profile, mode):
-    """The studio reads the active mode on startup, switch and training completion."""
     global _selected, _pending, _pool
     qt = sys.modules.get('PySide6.QtWidgets')
-    if qt is None or current_thread() is not main_thread() or profile is not profiles.current:
+    if qt is None or current_thread() is not main_thread() or profile != profiles.current:
         return
     app = qt.QApplication.instance()
     if app is None:
         return
+    source = None
     try:
-        source = Source.selected(profile, mode)
+        path = ink_release.personal_file(profile, mode)
+        if path is not None:
+            source = (path, mode, (path.stat().st_mtime_ns, path.with_suffix('.json').stat().st_mtime_ns))
     except OSError:
-        source = None  # A replacement may be in progress. Retry on the next refresh.
+        pass
     if source == _selected:
         return
     _selected = source
@@ -96,78 +248,20 @@ def selection(profile, mode):
     if source is None:
         return
     if _pool is None:
-        _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='ink27-preload')
+        _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='ink-r4')
         app.aboutToQuit.connect(_shutdown)
     _pending = _pool.submit(_warm, source)
 
 
-def _warm(source):
-    try:
-        from inkmotion.studio_ink import LOCK
-        with LOCK:
-            if source is not _selected:
-                return
-            ink_release.checked_renderer()
-            if source is not _selected:
-                return
-            decoder = source.decoder()
-            _prepare(source, decoder, source.mode.split('-')[1], None)
-    except Exception:
-        LOG.warning('后台预加载未完成，预览时重试', exc_info=True)
+def _shutdown():
+    global _selected, _pool, _pending
+    _selected = _pending = None
+    if _pool is not None:
+        _pool.shutdown(wait=False, cancel_futures=True)
+        _pool = None
+    with _LOCK:
+        _cache.clear()
+        _stop()
 
 
-def prepare_render(decoder, chars, mode):
-    """Called under the host lock. Unrelated decoders keep their original behavior."""
-    source = _selected
-    if source is None or source.mode != 'ink27-' + mode:
-        return
-    try:
-        if source.decoder() is decoder:
-            _prepare(source, decoder, mode, chars)
-    except Exception:
-        LOG.warning('参考缓存不可用，继续使用原有逐字推理', exc_info=True)
-
-
-def _prepare(source, decoder, mode, chars):
-    import torch
-    from handwriting.render import ink_features
-    from inkmotion import preview_ink27 as renderer
-
-    # The background worker and on-demand renderer share a reentrant lock.
-    with renderer.LOCK, torch.inference_mode():
-        version = (renderer.DEST / 'release.json').stat().st_mtime_ns
-        if getattr(decoder, 'version27', None) != version:
-            decoder.samples27 = {}
-            decoder.cache27 = OrderedDict()
-            decoder.version27 = version
-        data = decoder.bundle
-        held = data['streams'][mode]['held']
-        markers = {}
-        for char in (None,) if chars is None else chars:
-            fold = held.get(char, 0)
-            if (mode, fold) not in decoder.samples27:
-                markers.setdefault(fold, char)
-        if not markers:
-            return
-        threads = torch.get_num_threads()
-        try:
-            torch.set_num_threads(3)
-            reader, _ = renderer.engine(data['sha'], data['split_sha'], version)
-            if source is not _selected:
-                return
-            if not hasattr(decoder, 'reference_directory27'):
-                directory = ink_features.ROOT / ink_features.identity(source.path)
-                if source != Source.selected(profiles.current, source.mode):
-                    return
-                decoder.reference_directory27 = directory
-            with renderer.Copybook(folder=renderer.RELEASE / 'casia') as book:
-                for fold, char in markers.items():
-                    if source is not _selected:
-                        return
-                    episode = decoder.style(mode, char)
-                    group, result = ink_features.load_or_build(
-                        reader, episode, book, decoder.reference_directory27, mode, fold)
-                    decoder.samples27[mode, fold] = group
-                    LOG.debug('R27 %s group %s: %s', mode, fold, result)
-        finally:
-            torch.set_num_threads(threads)
+atexit.register(_shutdown)

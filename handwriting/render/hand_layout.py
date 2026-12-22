@@ -5,11 +5,8 @@ from PIL import Image,ImageOps
 import cv2
 import numpy as np
 from handwriting.render import neural as n
-from handwriting.render import ink_release
+from handwriting.render import ink_lines
 
-# The signed generator loads this module before choosing its renderer, even
-# for a tile-only request. Defer CUDA dependencies until a rendering call.
-ink_release.register()
 
 SUB='₀₁₂₃₄₅₆₇₈₉'
 SUP='⁰¹²³⁴⁵⁶⁷⁸⁹ᵐ'
@@ -18,6 +15,7 @@ MAP.update(str.maketrans('’‘“”–—‑', "''\"\"---"))
 
 def glyphs(text,masks,rng,spacing,jitter,style,char_styles,index_offset):
     # Keep source indices until the final line breaks are known.
+    plan=ink_lines.placements(text,rng,jitter,style)
     pen=0
     phase=rng.uniform(-3,3)
     slant=rng.uniform(-.08,.035)
@@ -46,14 +44,15 @@ def glyphs(text,masks,rng,spacing,jitter,style,char_styles,index_offset):
             span=max(1,right-left)
             position=(i-left)/span-.5
             k*=1.+float(ws.get('size_drift',0.)) * position
-        personal=cn and style
-        native=personal and 'native_extent' in style
+        placement=plan.get(i)
+        personal=cn and bool(style or placement)
+        native=placement is not None or (personal and 'native_extent' in style)
         if native:
             from inkmotion.studio_scale import native_factor
             # Replace the old template multiplier and per-letter size jitter.
             # Keep the user's font size and any explicit span formatting.
             k=1.21*char_style.get('size',1.)
-            extent=style['native_extent'].get(c)
+            extent=placement.extent if placement else style['native_extent'].get(c)
             if extent is not None:
                 k*=native_factor(a,extent)
         elif personal and 'sizes' in style:
@@ -124,9 +123,10 @@ def glyphs(text,masks,rng,spacing,jitter,style,char_styles,index_offset):
         b=b[y:y+h,x:x+w]
         if cn and not personal:
             b=cv2.addWeighted(b,.55,cv2.dilate(b,np.ones((3,3),np.uint8)),.45,0)
-        elif personal and path is None and not style.get('pencil'):
+        elif personal and path is None and not (style or {}).get('pencil') and b.min()<=90:
             # Very faint template lines can be subpixel after downsizing.
             # Give just these lines a minimum print weight for legibility.
+            # A solid crop has no background pixel for the distance transform.
             dist=cv2.distanceTransform((b>90).astype('uint8'),cv2.DIST_L2,5)
             ridge=(dist>0)&(dist>=cv2.dilate(dist,np.ones((3,3),'uint8')))
             if ridge.any():
@@ -135,11 +135,16 @@ def glyphs(text,masks,rng,spacing,jitter,style,char_styles,index_offset):
                     b=cv2.addWeighted(b,1-gain,cv2.dilate(b,np.ones((3,3),np.uint8)),gain,0)
         elif not cn and c not in '.,;:':
             b=cv2.addWeighted(b,.36,cv2.erode(b,np.ones((3,3),np.uint8)),.64,0)
-        yield i,round(pen),y-int(pad_y),np.uint8(b*rng.uniform(.89,1))
+        # Align the measured ink centre, not the centre of the source tile.
+        top=round(136-43+placement.center-h/2) if placement else y-int(pad_y)
+        opacity=rng.uniform(.89,1)
+        yield i,round(pen),top,b if cn and (style or {}).get('r4_black') else np.uint8(b*opacity)
         gap=rng.uniform(5,10) if cn else rng.uniform(6,10.5)
         if ws and c.isascii() and c.isalpha() and i+1<len(text) and text[i+1].isascii() and text[i+1].isalpha():
             gap*=float(ws.get('spacing_scale',1.))
-        if personal and 'sentence_gap' in style:
+        if placement and placement.gap is not None:
+            gap=placement.gap*char_style.get('size',1.)
+        elif personal and style and 'sentence_gap' in style:
             gap*=style['sentence_gap']/7.5
         if c in ',.，。：；、;':
             gap+=5
@@ -299,7 +304,6 @@ def combine_rows(rows):
 def page_masks(rows,height):
     """Start a new page before a complete sloping line crosses the bottom."""
     page=[]
-    top=bottom=0
     for a,y in rows:
         if page and max(bottom,y+a.shape[0])-min(top,y)>height:
             yield combine_rows(page)

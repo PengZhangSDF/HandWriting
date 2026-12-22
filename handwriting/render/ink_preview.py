@@ -71,10 +71,12 @@ _disabled = False
 
 
 def kernels():
-    import torch
-    if _disabled or not torch.cuda.is_available():
+    if _disabled:
         return None
     try:
+        import torch
+        if not torch.cuda.is_available():
+            return None
         return _kernels(torch.cuda.current_device())
     except (RuntimeError, ImportError, OSError, AttributeError) as exc:
         disable(exc)
