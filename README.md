@@ -1,9 +1,11 @@
 # 纸上 · 手写工作室
 
 > [!IMPORTANT]
-> **工作室已切换到纸上 · 墨忆 IM-S1-R4。当前没有公开的权重下载链接。** 已获授权并持有独立模型目录的用户请按[安装步骤](#安装墨忆-r4)操作。旧版权重与 R4 不兼容。
+> **[百度网盘下载 R4 模型权重及说明](https://pan.baidu.com/s/16Kr0x6XsHzCQeci9FsLrHA?pwd=hmnq)**　提取码 `hmnq`　·　[安装步骤](#安装墨忆-r4)　·　[用示例试写](#第一次试写)
 >
-> **R4 使用中国科学院自动化研究所的 CASIA-OLHWDB 和 CASIA-HWDB 训练。** 仓库不提供模型权重、原始数据库或私人笔迹。工作室运行 R4 无需下载或导入 CASIA。请遵守[数据使用条件](#casia-官方下载授权与免责说明)。
+> **纸上 · 墨忆 IM-S1-R4** 的权重单独提供，Git 仓库不含权重。请按随包说明在授权范围内用于本机研究，禁止第三方再发布。商业用途须另行取得许可。
+>
+> **R4 使用中国科学院自动化研究所的 CASIA-OLHWDB 和 CASIA-HWDB 训练。** 运行时无需下载或导入原始数据库。请参阅 [CASIA 官方下载、授权与免责说明](#casia-官方下载授权与免责说明)。
 
 在 Windows 上采集自己的笔迹、训练本地模型，将文字排到 A4 纸或图片上。仓库提供源代码、开放字体和字形资源、通用采集题目及 [8 个合成单字示例](examples/README.md)。个人档案、手写原稿和训练结果由用户在本地保存。
 
@@ -31,7 +33,7 @@
 在 PowerShell 中运行以下命令。已经下载源码时，先进入仓库根目录，从创建虚拟环境开始。
 
 ```powershell
-git clone https://github.com/PengZhangSDF/HandWriting.git
+git clone https://github.com/ShiKaXi/HandWriting.git
 cd HandWriting
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-model.txt
@@ -42,24 +44,27 @@ py -3.13 -m venv .venv
 
 ## 安装墨忆 R4
 
-仅使用来源可信且获准在本机使用的 **IM-S1-R4** 目录。这个目录包含独立解释器、运行库、模型参数和许可说明。请先阅读随附的 `IM-S1-R4/NOTICE.md`，确认适用范围。没有模型也可以打开工作室、采集并复核字样、使用普通字体或独立训练英数。
+**[百度网盘下载 R4 模型权重及说明](https://pan.baidu.com/s/16Kr0x6XsHzCQeci9FsLrHA?pwd=hmnq)**　提取码 `hmnq`
 
-1. 关闭工作室。升级时先备份个人档案，移走项目下已有的 `shared_models` 文件夹。不要把新旧目录合并。
-2. 在项目根目录执行以下命令。将第一条命令末尾的路径替换为本地模型文件夹中 **shared_models 这一层**，安装时另留至少 13 GB 可用空间。
+1. 下载整个 `R4模型权重及说明` 文件夹，放到项目文件夹旁。请保留里面的 `shared_models`、`SHA256SUMS.txt` 和 `安装与使用范围.txt`。安装前先阅读使用说明和 `shared_models/IM-S1-R4/NOTICE.md`。
+2. 关闭工作室，另留至少 13 GB 可用空间。旧版权重与 R4 不兼容。升级前请备份个人档案，将项目下已有的 `shared_models` 移到项目外，避免新旧文件混用。
+3. 在项目根目录执行以下命令。如果下载到了其他位置，把第一条命令引号内的路径换成 **`shared_models` 文件夹的实际路径**。已安装 R4 时只需执行第二条命令校验。
 
 ```powershell
-.\.venv\Scripts\python.exe tools\model_pack.py --install "..\IM-S1-R4-模型权重\shared_models"
+.\.venv\Scripts\python.exe tools\model_pack.py --install "..\R4模型权重及说明\shared_models"
 .\.venv\Scripts\python.exe tools\model_pack.py
 ```
 
-3. 工具逐项校验 14,063 个文件，通过后生成项目下的 `shared_models/IM-S1-R4/`、`shared_models/active-ink.json` 和 `shared_models/layout/native-scale.json`。已有正确安装时只需第二条命令。
-4. 从墨忆 24、27 或 SDT 升级时，在原档案里用已确认的样本重新点「开始训练」。R4 保存成对的 `inkr4-photo.npz` 和 `inkr4-photo.json` 或 `inkr4-ipad.npz` 和 `inkr4-ipad.json`。这些文件包含个人字形或轨迹，备份时请成对保存，切勿公开。
+安装工具逐项校验 14,063 个文件，全部通过后才会在项目下生成 `shared_models/`。没有模型也可以打开工作室、采集并复核字样、使用普通字体或独立训练英数。
+
+**从墨忆 24、27 或 SDT 升级时**，在原档案里用已确认的样本重新点「开始训练」。R4 保存成对的 `inkr4-photo.npz` 和 `inkr4-photo.json` 或 `inkr4-ipad.npz` 和 `inkr4-ipad.json`。这些文件包含个人字形或轨迹，备份时请成对保存，切勿公开。
 
 ## CASIA 官方下载、授权与免责说明
 
 - [CASIA 手写数据库官网](https://nlpr.ia.ac.cn/databases/handwriting/Home.html) · [官方数据下载](https://nlpr.ia.ac.cn/databases/handwriting/Download.html) · [官方使用条件及商业授权申请联系方式](https://nlpr.ia.ac.cn/databases/handwriting/Application_form.html)
 - 中科院自动化所保留数据库样本的版权。按官网说明，学术研究下载自 2020 年起免填申请表，仍须遵守研究用途、使用范围及引用要求。商业使用须另行联系权利方取得相应许可。请以官网最新条款和你的书面许可为准。
-- 以上入口用于了解数据来源及申请授权，无法下载 R4。R4 当前仅供获授权的本机研究使用，禁止第三方再发布，收费或商用须另行取得许可。项目的代码许可和外部链接均不授予数据库或第三方模型的使用、商用或再分发权。使用者应自行核实来源、取得授权并遵守条款。项目方不保证第三方资源的可用性、适用性或授权范围，在适用法律允许范围内不对未经授权的下载、使用或传播承担责任。
+- 以上入口提供 CASIA 原始数据库及授权信息。R4 权重请从[本页安装章节](#安装墨忆-r4)下载。Git 仓库和网盘模型包均不提供 CASIA 原始数据库、原始笔迹副本或私人档案。
+- 项目的代码许可和外部链接均不授予数据库或第三方模型的使用、商用或再分发权。使用者应自行核实来源、取得授权并遵守条款。项目方不保证第三方资源的可用性、适用性或授权范围，在适用法律允许范围内不对未经授权的下载、使用或传播承担责任。
 
 ## 第一次试写
 
