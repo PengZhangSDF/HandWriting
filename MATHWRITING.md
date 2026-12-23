@@ -25,7 +25,11 @@ $A=\begin{pmatrix}2&1\\-1&0\end{pmatrix}$
 
 ## 只安装公式
 
-已安装原版 R4 或只需要公式时，在项目根目录运行下面的命令。请把路径改成已获授权的模型包中 `shared_models` 所在位置。旧版 R4 下载链接中没有公式参数。
+**[百度网盘下载 R4 Mini 普通版及数学公式模型](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`
+
+原版 R4 包不含公式模型。只需公式时，从上述分享下载完整的 `shared_models/mathwriting/` 目录，保留目录层级并阅读其中的 `NOTICE.md`。
+
+在项目根目录执行以下命令。`--install` 指向 `shared_models`，`--variant math` 只安装和校验其中的公式文件。
 
 ```powershell
 .\.venv\Scripts\python.exe tools\model_pack.py --install "..\R4-Mini及数学公式模型\shared_models" --variant math

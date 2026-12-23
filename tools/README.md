@@ -2,6 +2,8 @@
 
 ## 安装与校验
 
+**[百度网盘下载 R4 Mini 普通版及数学公式模型](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`
+
 请先阅读[模型安装说明](../README.md#安装墨忆-r4)和随包 `NOTICE.md`。使用 Python 3.13 在项目根目录运行。安装工具仅依赖标准库。
 
 ```powershell
