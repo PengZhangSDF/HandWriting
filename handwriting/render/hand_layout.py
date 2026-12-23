@@ -21,8 +21,19 @@ def glyphs(text,masks,rng,spacing,jitter,style,char_styles,index_offset):
     slant=rng.uniform(-.08,.035)
     size=rng.uniform(.96,1.04)
     sway=0
+    formulas=(style or {}).get('formulas',{})
+    skip_until=0
     for i,c in enumerate(text):
+        if index_offset+i<skip_until:
+            continue
         char_style=(char_styles[index_offset+i] if char_styles and index_offset+i<len(char_styles) else {})
+        if index_offset+i in formulas:
+            from handwriting.formula.ink_math import format_box
+            skip_until,box=formulas[index_offset+i]
+            a,top=format_box(box,char_style)
+            yield i,round(pen),top,a
+            pen+=a.shape[1]+10*spacing*char_style.get('space',1.)
+            continue
         if c.isspace():
             pen+=rng.uniform(27,33)*spacing*char_style.get('space',1.)
             continue
@@ -221,7 +232,7 @@ def line_ranges(text,positions,width):
     left=None
     previous=-1
     for j,(i,x,right) in enumerate(positions):
-        if j and (i>previous+1 or n.han(text[i]) or
+        if j and (i>previous+1 or text[i]=='$' or n.han(text[i]) or
                   (n.han(text[previous]) and text[i] not in '，。；：、！？）,.;:!?)')):
             word_start,word_x=j,x
         if left is None:
@@ -281,7 +292,7 @@ def positioned_rows(lines,masks,rng,spacing,leading,jitter,style,char_styles,lin
         a=cv2.warpAffine(a,np.float32([[1,0,0],[drift/w,1,pad]]),(w,h+pad*2))
         y=round(line_top+dy-pad+rng.uniform(-3,3)*jitter)
         x0,y0,w0,h0=cv2.boundingRect(a)
-        if previous_bottom is not None and style and 'native_extent' in style and leading>=1:
+        if previous_bottom is not None and style and ('formulas' in style or ('native_extent' in style and leading>=1)):
             # Make room for an unusually tall neighbour at ordinary leading.
             extra=max(0,previous_bottom+5-y-y0)
             line_top+=extra

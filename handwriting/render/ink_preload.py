@@ -21,6 +21,8 @@ _LOCK = RLock()
 _process = _pool = _pending = _selected = None
 _errors = deque(maxlen=6)
 _cache = OrderedDict()
+_prepared = OrderedDict()
+_EXPIRED = object()
 _counts = ()
 _MAX = 64 * 1024 * 1024
 _requested = 'cpu'
@@ -51,7 +53,7 @@ def backend_status():
     """Nonblocking snapshot for the UI, even while inference holds _LOCK."""
     info = _device
     active = 'cpu' if _requested == 'cpu' or _fallback else 'pending'
-    return dict(requested=_requested, active='cuda' if info else active,
+    return dict(requested=_requested, release=ink_release.RELEASE, active='cuda' if info else active,
                 name=info.get('name', ''), calls=dict(info.get('calls', {})),
                 workspace=info.get('workspace', 0), reason=_fallback)
 
@@ -64,6 +66,7 @@ def _drain(stream, messages):
 
 def _start(cuda=False):
     global _process, _errors
+    _prepared.clear()
     root = ink_release.checked_renderer()
     script = Path(__file__).with_name('ink_r4_worker.py').resolve()
     env = {k:v for k,v in os.environ.items() if k.upper() in
@@ -82,6 +85,7 @@ def _start(cuda=False):
 def _stop():
     global _process, _device
     _device = {}
+    _prepared.clear()
     child, _process = _process, None
     if child is None:
         return
@@ -99,25 +103,68 @@ def _stop():
             pass
 
 
-def _request(mode, text, refs):
+def _packet(mode, text, refs):
     import numpy as np
-    global _fallback
     payload = io.BytesIO()
     np.savez(payload, mode=mode, text=text, **refs)
     raw = payload.getvalue()
     if len(raw) > _MAX:
         raise ValueError('个人参考组过大，请减少异常密集的笔迹点')
+    return raw
+
+
+def _projection_key(mode, refs):
+    """Match the worker's validated numeric reference key, including pressure."""
+    if not ink_release.MINI or mode not in ('ipad','photo') or not 1 <= len(refs) <= 512:
+        return None
+    from hashlib import sha256
+    import numpy as np
+    h = sha256(mode.encode())
+    for c in sorted(refs):
+        a = refs[c]
+        if (len(c)!=1 or not isinstance(a,np.ndarray) or
+                (mode=='photo' and (a.dtype!=np.uint8 or a.shape!=(96,96))) or
+                (mode=='ipad' and (a.dtype!=np.float32 or a.ndim!=2 or a.shape[1]!=4))):
+            return None
+        h.update(struct.pack('<II',ord(c),a.nbytes))
+        h.update(np.ascontiguousarray(a))
+    return h.digest()
+
+
+def _request(mode, text, refs):
+    import numpy as np
+    global _fallback
+    key = _projection_key(mode, refs)
     cuda = _requested == 'cuda' and not _fallback
+    raw = None
     try:
-        return _exchange(raw, text, cuda)
+        result = _EXPIRED
+        if key is not None and key in _prepared:
+            # Cache hints contain only the hash. The worker checks its own
+            # current projection and the same-character exclusion again.
+            packet = _packet('prepared-'+mode, text, {'key':np.frombuffer(key,'u1')})
+            result = _exchange(packet, text, cuda)
+        if result is _EXPIRED:
+            raw = _packet(mode, text, refs)
+            result = _exchange(raw, text, cuda)
     except _CudaFailure as exc:
         # Discard the failed process, all partially evaluated contexts and
-        # completed GPU tiles. Replay the original bytes exactly once on CPU.
+        # completed GPU tiles. The new CPU worker needs the full references.
         _stop()
         _cache.clear()
         _fallback = str(exc)[:240] or 'CUDA 进程异常退出'
         LOG.warning('墨忆 R4 已回退到 CPU 推理。%s', _fallback)
-        return _exchange(raw, text, False)
+        result = _exchange(raw or _packet(mode, text, refs), text, False)
+    if result is _EXPIRED:
+        raise ValueError('墨忆 R4 推理进程未接受完整参考')
+    if key is not None:
+        _prepared[key] = None
+        _prepared.move_to_end(key)
+        # A mixed page may use each of the four same-character exclusions
+        # and the complete reference group for unseen characters.
+        if len(_prepared)>5:
+            _prepared.popitem(last=False)
+    return result
 
 
 def _exchange(raw, text, cuda):
@@ -143,6 +190,8 @@ def _exchange(raw, text, cuda):
         if len(packet) != size:
             raise EOFError('推理数据不完整')
         with np.load(io.BytesIO(packet), allow_pickle=False) as z:
+            if ink_release.MINI and z.files == ['expired'] and z['expired'].item() == 1:
+                return _EXPIRED
             if cuda and 'gpu_error' in z.files:
                 raise _CudaFailure(str(z['gpu_error'].item()))
             if 'error' in z.files:

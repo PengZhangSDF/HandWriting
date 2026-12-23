@@ -12,13 +12,20 @@ import sys
 
 ROOT = Path(sys.executable).resolve().parents[1]
 VERSION = 'fa0731626eae22aaf335e55b35b76e8b7d480be3012a23d87167f3e11df4246f'
-if (not sys.flags.isolated or not sys.flags.dont_write_bytecode or ROOT.name != 'IM-S1-R4'
+MINI = ROOT.name == 'IM-S1-R4-Mini'
+PACKAGES = {'IM-S1-R4': (VERSION, 14060),
+            'IM-S1-R4-Mini': ('34b5672fefa8675e8fad80cf3e8c7d17f3d0eaffcb6d1d2463c19551613841b1', 437)}
+if (not sys.flags.isolated or not sys.flags.dont_write_bytecode or ROOT.name not in PACKAGES
         or ROOT != Path.cwd() or any(not Path(p).resolve().is_relative_to(ROOT) for p in sys.path)):
     raise RuntimeError('请使用墨忆 R4 独立运行环境')
 manifest = (ROOT/'files.json').read_bytes()
-if sha256(manifest).hexdigest() != VERSION:
+signature, file_count = PACKAGES[ROOT.name]
+if sha256(manifest).hexdigest() != signature:
     raise ValueError('墨忆 R4 文件清单不匹配')
-FILES = json.loads(manifest)['files']
+release = json.loads(manifest)
+FILES = release['files']
+if release['version'] != ROOT.name or len(FILES) != file_count:
+    raise ValueError('墨忆 R4 文件数或版本不匹配')
 ALLOWED = {os.path.normcase(str(ROOT / n)):n for n in FILES
            if n.startswith(('lab/', 'runtime/', 'models/'))}
 OPENED = set()
@@ -98,11 +105,17 @@ def receive():
     with np.load(io.BytesIO(packet), allow_pickle=False) as archive:
         mode = archive['mode'].item()
         text = archive['text'].item()
+        if (type(text) is not str or len(text) > 32 or len(set(text)) != len(text)
+                or len(set(archive.files)) != len(archive.files)):
+            raise ValueError('生成字列表无效')
         refs = {k:archive[k] for k in archive.files if k not in ('mode','text')}
+    if MINI and mode in ('prepared-ipad','prepared-photo'):
+        if set(refs) != {'key'} or refs['key'].dtype != np.uint8 or refs['key'].shape != (32,):
+            raise ValueError('已准备参考标识无效')
+        return mode, text, refs['key'].tobytes()
     if mode not in ('ipad','photo') or not 1 <= len(refs) <= 512:
         raise ValueError('无效的参考组')
-    if (type(text) is not str or len(text) > 32 or not set(text).isdisjoint(refs)
-            or len(set(text)) != len(text)):
+    if not set(text).isdisjoint(refs):
         raise ValueError('参考组和生成字必须分开')
     for c,a in refs.items():
         if len(c) != 1 or not np.isfinite(a).all():
@@ -153,14 +166,37 @@ class ReferenceProjection:
 project = chorus.project
 
 
+def share_population(model, contexts):
+    """The immutable population arrays depend only on the code and modality.
+
+    Some reference sets exceed the book's per-mode LRU. When one group is
+    being excluded, reuse population parameters already held by the other
+    groups. Personal observations and projections are never shared here.
+    """
+    archive = model.database
+    read = archive.profile
+
+    def profile(c, mode):
+        for previous, _, _ in reversed(contexts.values()):
+            if previous.mode == mode and c in previous.models:
+                return previous.models[c]
+        return read(c, mode)
+
+    archive.profile = profile
+
+
 def run(startup=None):
     # A 512-character reference set needs up to 6 and 8 canonical span
     # lengths per character respectively. Keep room for the current targets.
     # Only population guides feed these two caches. Both backends use them.
     kinship._fixed = lru_cache(4096)(kinship._fixed.__wrapped__)
     echo._blocks = lru_cache(5120)(echo._blocks.__wrapped__)
-    model = Engine(ROOT/'models', cache=96)
+    model = None
     reader = r4_temporal.load(ROOT/'models'/'temporal.npz')
+    pen_reader = None
+    if MINI and 'lab/imprint.py' in FILES:
+        from lab import imprint
+        pen_reader = imprint.Reader(reader.d)
     contexts = OrderedDict()
     ops = None
     unavailable = ''
@@ -169,18 +205,32 @@ def run(startup=None):
         if request is None:
             return
         mode, text, refs = request
-        key = key_for(mode, refs)
-        if key not in contexts:
-            if len(contexts) >= 3:
-                contexts.popitem(last=False)
-            pressure = sample_profile([a[:,3] for a in refs.values()]) if mode == 'ipad' else None
-            examples = {c:a[:,:3] for c,a in refs.items()} if mode == 'ipad' else refs
-            personal = model.context(examples, mode)
-            contexts[key] = personal, pressure, ReferenceProjection(personal)
-        contexts.move_to_end(key)
-        context, pressure, projection = contexts[key]
+        projection = project
+        if mode.startswith('prepared-'):
+            key = refs
+            if key not in contexts:
+                send(expired=np.uint8(1))
+                continue
+            context, pressure, projection = contexts[key]
+            if context.mode != mode[9:] or not set(text).isdisjoint(context.labels):
+                raise ValueError('已准备参考的类型或生成字不匹配')
+            contexts.move_to_end(key)
+        else:
+            if model is None:
+                model = Engine(ROOT/'models', cache=96)
+                if MINI:
+                    share_population(model, contexts)
+            key = key_for(mode, refs)
+            if key not in contexts:
+                if len(contexts) >= (5 if MINI else 3):
+                    contexts.popitem(last=False)
+                pressure = sample_profile([a[:,3] for a in refs.values()]) if mode == 'ipad' else None
+                examples = {c:a[:,:3] for c,a in refs.items()} if mode == 'ipad' else refs
+                personal = model.context(examples, mode)
+                contexts[key] = personal, pressure, ReferenceProjection(personal)
+            contexts.move_to_end(key)
+            context, pressure, projection = contexts[key]
         if startup is not None:
-            # Wait only after loading the engine and the first personal context.
             # Installation binds the device before replacing any CPU operators.
             try:
                 ready = startup.result()
@@ -194,7 +244,13 @@ def run(startup=None):
         try:
             for c in text:
                 prediction = model.predict(c, context)
-                paths = r4_pen.render(reader, prediction.ink(), pressure)
+                if pen_reader is not None and 'lab/sampler.py' in FILES:
+                    # The studio uses the fixed R4 pen geometry. For general
+                    # requests only its contact sampling is accelerated. Use
+                    # the standard renderer's exact tie handling or GPU path.
+                    paths = imprint.render(pen_reader, prediction.ink(), pressure)
+                else:
+                    paths = r4_pen.render(reader, prediction.ink(), pressure)
                 images[c] = 255 - r4_pen.image(paths, 384)
         finally:
             chorus.project = project

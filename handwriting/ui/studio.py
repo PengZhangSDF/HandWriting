@@ -83,6 +83,8 @@ class Studio(QMainWindow):
         self.preview_pages=[]
         self.preview_page_index=0
         self.preview_orientation=0
+        self.preview_has_math=False
+        self.preview_math_source=None
         self.preview_mask=None
         self.source_image=None
         self.source_region=None
@@ -184,7 +186,7 @@ class Studio(QMainWindow):
         except (OSError, ValueError) as exc:
             self.record('墨忆 R4 暂不可用，请查看「模型说明」。'+str(exc))
         else:
-            self.record('已就绪  ·  个人模型在本机运行')
+            self.record(f'已就绪  ·  墨忆 {ink_release.DISPLAY} 在本机运行')
 
     def select(self,index):
         for i,b in enumerate(self.nav):
@@ -392,8 +394,9 @@ class Studio(QMainWindow):
             text='GPU 混合推理' if calls.get('joins') else 'GPU 已就绪'
             tip=f"{info['name']}\nGPU 加速候选评分和成图，CPU 负责其余步骤。"
         else:
-            text,tip='CPU 推理','使用 start_gpu.bat 可尝试 GPU 混合推理'
-        self.r4_device.setText('R4 · '+text)
+            launcher='start_ink_r4_mini_gpu.bat' if ink_release.MINI else 'start_gpu.bat'
+            text,tip='CPU 推理',f'使用 {launcher} 可尝试 GPU 混合推理'
+        self.r4_device.setText(ink_release.DISPLAY+' · '+text)
         self.r4_device.setToolTip(tip)
 
     def refresh(self):
@@ -517,6 +520,7 @@ class Studio(QMainWindow):
         self.preview_image=self.preview_mask=None
         self.preview_pages=[]
         self.full_access=False
+        self.set_math_reference(None)
         self.picture.show_image(None)
         self.training_queue.clear()
         self.logs.clear()
@@ -831,6 +835,7 @@ class Studio(QMainWindow):
         content_head.addWidget(self.page_margin)
         self.locked.append(self.page_margin)
         self.test_text=QTextEdit()
+        self.test_text.setToolTip(r'用 $…$ 插入单行公式，例如 $x^2+\frac{1}{2}$。公式可与正文混排。')
         self.test_text.setPlainText(self.sample())
         self.test_text.setMinimumHeight(98)
         self.test_text.setMaximumHeight(150)
@@ -866,7 +871,14 @@ class Studio(QMainWindow):
         selection_bar=row(right)
         self.action(selection_bar,'应用到选区',self.apply_char_style,'check','link')
         self.action(selection_bar,'清除选区样式',self.clear_char_style,style='link')
+        self.math_reference=None
+        self.math_reference_tag=None
+        self.math_ref_button=self.action(selection_bar,'公式参考图',self.pick_math_reference,style='link')
+        self.math_ref_button.setToolTip('临时参考一张中英文手稿，只改变本地预览中的公式。无需标注，不保存原图，不改动档案。')
         samples=row(right)
+        self.action(samples,'公式',lambda: self.test_text.setPlainText(
+            r'$x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}$'+'\n'+r'$\int_0^1 x^2 dx=\frac{1}{3}$'),
+            style='link',stretch=1)
         for name,value in [('中文','明月松间照\n清泉石上流'),('笔迹对照','在学习和生活中\n我认真对待每一件事'),('英文','The quick brown fox\njumps over the lazy dog'),('数字','0123456789\n1 + 2 = 3'),('混排',None)]:
             self.action(samples,name,lambda t=value:self.test_text.setPlainText(t or self.sample()),style='link',stretch=1)
         self.sliders=[]
@@ -1148,16 +1160,67 @@ class Studio(QMainWindow):
         page=self.preview_pages[self.preview_page_index]
         self.preview_image=page.raster()
         self.picture.show_image(self.preview_image,page)
-        self.page_indicator.setText(f'A4  {self.preview_page_index+1} / {len(self.preview_pages)} 页')
+        self.update_preview_source()
+
+    def update_preview_source(self):
+        if not self.preview_pages:
+            return
+        text=f'A4  {self.preview_page_index+1} / {len(self.preview_pages)} 页'
+        if self.preview_has_math:
+            if self.preview_math_source is not self.math_reference_tag:
+                text+='  ·  参考已变，请重新生成'
+            elif self.preview_math_source is not None:
+                text+='  ·  临时参考图'
+        self.page_indicator.setText(text)
+
+    def preview_save_title(self,title):
+        if self.preview_has_math and self.preview_math_source is not self.math_reference_tag:
+            return title+'（当前预览仍使用上一次的公式参考）'
+        return title
+
+    def set_math_reference(self,features):
+        self.math_reference=features
+        # Track the displayed preview without keeping cleared features alive.
+        self.math_reference_tag=object() if features is not None else None
+        self.math_ref_button.setText('清除参考图' if features else '公式参考图')
+        self.math_ref_button.setToolTip(
+            '公式正使用临时参考图。点击清除后重新生成，恢复当前档案笔迹。' if features else
+            '临时参考一张中英文手稿，只改变本地预览中的公式。无需标注，不保存原图，不改动档案。')
+        if features:
+            msg=f'已估计 {features.components} 处笔迹，只用于公式。请点「公式」或输入 $…$，重新生成本地预览。'
+        else:
+            msg='已清除临时参考，重新生成时公式会随当前档案书写。'
+        self.update_preview_source()
+        self.gallery_hint.setText(msg)
+
+    def pick_math_reference(self):
+        if self.math_reference is not None:
+            self.set_math_reference(None)
+            return
+        path,_=QFileDialog.getOpenFileName(self,'选择手稿图片 · 只在本机估计公式笔迹','','图片 (*.png *.jpg *.jpeg *.webp *.bmp *.tiff *.tif)')
+        if not path:
+            return
+        def read(progress,check):
+            from handwriting.formula import math_page
+            progress('在本机分析手稿的倾斜、笔宽和字形比例')
+            features=math_page.measure(math_page.decode(path))
+            check()
+            math_page.writer(features)
+            return features
+        self.launch('读取公式参考图',read,self.set_math_reference,self.gallery_hint.setText)
 
     def preview(self,vary=False):
-        if not any(v['ready'] for v in tools.info().values()):
+        original_text=self.test_text.toPlainText()
+        from handwriting.formula.ink_math import INLINE,page_reference
+        temporary=self.math_reference if INLINE.search(original_text) else None
+        reference_tag=self.math_reference_tag if temporary is not None else None
+        formula_only=bool(INLINE.search(original_text)) and not INLINE.sub('',original_text).strip()
+        if not formula_only and not any(v['ready'] for v in tools.info().values()):
             self.gallery_hint.setText('当前档案暂无模型，请先在训练页导入手写样本。')
             return
         if vary:
             self.seed+=1
             self.queue_gallery_save()
-        original_text=self.test_text.toPlainText()
         if len(original_text)>self.MAX_TEST_CHARS:
             self.gallery_hint.setText(f'内容超过 {self.MAX_TEST_CHARS:,} 字符上限，请分段试写。')
             return
@@ -1190,6 +1253,9 @@ class Studio(QMainWindow):
                                                 source,region,margin_mm,scale=size/112))
             return pages
         def render(p,c):
+            with page_reference(temporary):
+                return render_with_lines(p,c)
+        def render_with_lines(p,c):
             if not author_lines:
                 return render_pages(p,c),''
             from handwriting.render import ink_lines
@@ -1214,12 +1280,16 @@ class Studio(QMainWindow):
             self.preview_pages=pages
             self.preview_page_index=0
             self.preview_orientation=orientation
+            self.preview_has_math=bool(INLINE.search(original_text))
+            self.preview_math_source=reference_tag
             self.picture.selectable=False
             self.picture.setCursor(Qt.ArrowCursor)
             self.show_preview_page()
             self.update_r4_device()
             direction='竖向' if orientation==0 else '横向'
             self.gallery_hint.setText(f'A4 {direction}预览   ·   {len(original_text)} 个字符   ·   共 {len(pages)} 页   ·   按住左键拖动可放大查看笔画')
+            if temporary is not None:
+                self.gallery_hint.setText(self.gallery_hint.text()+'  ·  公式使用临时参考图')
             if note:
                 self.gallery_hint.setText(self.gallery_hint.text()+'\n'+note)
             self.record('试写完成')
@@ -1236,7 +1306,7 @@ class Studio(QMainWindow):
             QMessageBox.information(self,'预览','请先生成预览')
             return
         try:
-            dest,_=QFileDialog.getSaveFileName(self,'保存当前预览',str(tools.destination('试写','png')),'PNG 图片 (*.png)')
+            dest,_=QFileDialog.getSaveFileName(self,self.preview_save_title('保存当前预览'),str(tools.destination('试写','png')),'PNG 图片 (*.png)')
             if dest:
                 self.preview_pages[self.preview_page_index].save_png(dest)
                 self.record('预览已保存  ·  '+Path(dest).name)
@@ -1247,7 +1317,7 @@ class Studio(QMainWindow):
         if not self.preview_pages:
             QMessageBox.information(self,'A4 PDF','请先生成预览')
             return
-        dest,_=QFileDialog.getSaveFileName(self,'导出 A4 PDF',str(tools.destination('试写','pdf')),'PDF 文件 (*.pdf)')
+        dest,_=QFileDialog.getSaveFileName(self,self.preview_save_title('导出 A4 PDF'),str(tools.destination('试写','pdf')),'PDF 文件 (*.pdf)')
         if not dest:
             return
         if not dest.lower().endswith('.pdf'):

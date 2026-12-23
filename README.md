@@ -1,11 +1,13 @@
 # 纸上 · 手写工作室
 
 > [!IMPORTANT]
-> **[百度网盘下载 R4 模型权重及说明](https://pan.baidu.com/s/16Kr0x6XsHzCQeci9FsLrHA?pwd=hmnq)**　提取码 `hmnq`　·　[安装步骤](#安装墨忆-r4)　·　[用示例试写](#第一次试写)
+> **墨忆 R4 Mini 普通版与数学公式书写**　[安装模型](#安装墨忆-r4) · [公式示例](MATHWRITING.md) · [用合成字试写](#第一次试写)
 >
-> **纸上 · 墨忆 IM-S1-R4** 的权重单独提供，Git 仓库不含权重。请按随包说明在授权范围内用于本机研究，禁止第三方再发布。商业用途须另行取得许可。
+> Mini 与公式模型单独提供，当前尚无公开下载链接。已有原版 R4 个人参考可以继续使用。
 >
-> **R4 使用中国科学院自动化研究所的 CASIA-OLHWDB 和 CASIA-HWDB 训练。** 运行时无需下载或导入原始数据库。请参阅 [CASIA 官方下载、授权与免责说明](#casia-官方下载授权与免责说明)。
+> **[下载原版 R4](https://pan.baidu.com/s/16Kr0x6XsHzCQeci9FsLrHA?pwd=hmnq)**　提取码 `hmnq`　·　仅含原版，不含 Mini 和公式模型。
+>
+> **R4、Mini 和公式模型均使用中国科学院自动化研究所的 CASIA-OLHWDB 和 CASIA-HWDB 训练。** 公式模型还使用 Google Research MathWriting 2024。请阅读[数据使用条件](#casia-官方下载授权与免责说明)和随包许可。仅供获授权的本机非商业研究使用，禁止第三方再发布受限模型。运行时无需下载原始数据库。
 
 在 Windows 上采集自己的笔迹、训练本地模型，将文字排到 A4 纸或图片上。仓库提供源代码、开放字体和字形资源、通用采集题目及 [8 个合成单字示例](examples/README.md)。个人档案、手写原稿和训练结果由用户在本地保存。
 
@@ -22,13 +24,13 @@
 | 页面 | 用途 |
 | --- | --- |
 | 训练笔迹 | 按昵称管理独立档案，校正采集表的透视，切分并核对字样，复核平板连写字界，分项训练汉字和英数模型，导出个人模型包 |
-| 展示与测试 | 试写中英文、数字和符号，调整字号、粗细、字距、行距、起伏、墨色和纸张，导出 PNG 或 A4 PDF，手动标注图片 |
+| 展示与测试 | 试写中英文、数字和公式，临时选用公式参考图，调整字号、粗细、字距、行距、起伏、墨色和纸张，导出 PNG 或 A4 PDF，手动标注图片 |
 | 运用字体 | 可选的 AI 助手可读取获准的图片、PDF、文本或 DOCX，调用本地模型排版，复核草稿，导出 PNG、JPG、PDF 或 TXT |
 | AI 设置 | 连接用户自选的视觉服务，验证读图能力，管理辅助开关、各档案的工作目录和文件权限 |
 
 ## 安装与启动
 
-推荐 Windows 10 或 11、64 位 Python 3.13（含 Tkinter）和 Git。采集表使用系统字体微软雅黑与 Consolas。R4 支持具备 AVX2 和 FMA 的 64 位处理器，默认用 CPU 推理。可选 GPU 加速需要兼容的 NVIDIA 驱动。独立英数训练和旧版神经网络训练需要支持 PyTorch CUDA 12.8 的 NVIDIA 显卡和驱动。普通字体的手动标注可以在没有训练模型的情况下使用。
+推荐 Windows 10 或 11、64 位 Python 3.13（含 Tkinter）和 Git。采集表使用系统字体微软雅黑与 Consolas。R4 默认用 CPU 推理。原版要求 AVX2 和 FMA，Mini 需要 x86-64-v3 处理器（含 AVX2、FMA 和 F16C）。可选 GPU 加速需要兼容的 NVIDIA 驱动。独立英数训练和旧版神经网络训练需要支持 PyTorch CUDA 12.8 的 NVIDIA 显卡和驱动。普通字体的手动标注可以在没有训练模型的情况下使用。
 
 在 PowerShell 中运行以下命令。已经下载源码时，先进入仓库根目录，从创建虚拟环境开始。
 
@@ -44,18 +46,40 @@ py -3.13 -m venv .venv
 
 ## 安装墨忆 R4
 
-**[百度网盘下载 R4 模型权重及说明](https://pan.baidu.com/s/16Kr0x6XsHzCQeci9FsLrHA?pwd=hmnq)**　提取码 `hmnq`
+### Mini 普通版和数学公式模型
 
-1. 下载整个 `R4模型权重及说明` 文件夹，放到项目文件夹旁。请保留里面的 `shared_models`、`SHA256SUMS.txt` 和 `安装与使用范围.txt`。安装前先阅读使用说明和 `shared_models/IM-S1-R4/NOTICE.md`。
-2. 关闭工作室，另留至少 13 GB 可用空间。旧版权重与 R4 不兼容。升级前请备份个人档案，将项目下已有的 `shared_models` 移到项目外，避免新旧文件混用。
-3. 在项目根目录执行以下命令。如果下载到了其他位置，把第一条命令引号内的路径换成 **`shared_models` 文件夹的实际路径**。已安装 R4 时只需执行第二条命令校验。
+Mini 覆盖 6,763 个汉字，支持静态照片和动态笔迹。它独立运行，可以沿用原版 R4 的个人参考。压缩会影响部分字的分笔和墨迹。两个版本的生成结果可能不同。
+
+1. 取得获准使用的 `R4-Mini及数学公式模型` 文件夹，放在项目文件夹旁。阅读 `安装与使用范围.txt` 及两个模型目录中的 `NOTICE.md`。模型包约 2.11 GB，安装时请另留至少 2.2 GB 可用空间。
+2. 关闭工作室，在项目根目录执行下面两条命令。若下载到了其他位置，请把第一条命令中的路径换成实际的 `shared_models` 目录。
 
 ```powershell
-.\.venv\Scripts\python.exe tools\model_pack.py --install "..\R4模型权重及说明\shared_models"
-.\.venv\Scripts\python.exe tools\model_pack.py
+.\.venv\Scripts\python.exe tools\model_pack.py --install "..\R4-Mini及数学公式模型\shared_models" --variant mini
+.\.venv\Scripts\python.exe tools\model_pack.py --variant mini
 ```
 
-安装工具逐项校验 14,063 个文件，全部通过后才会在项目下生成 `shared_models/`。没有模型也可以打开工作室、采集并复核字样、使用普通字体或独立训练英数。
+安装工具会校验 447 个文件。可与原版 R4 共存，已有的同版模型不会被覆盖。只想给原版 R4 增加公式功能时，将两条命令中的 `--variant mini` 都改为 `--variant math`。
+
+| 启动方式 | 使用的汉字模型 |
+| --- | --- |
+| `start.bat` 或 `start_gpu.bat` | 优先使用已安装的 Mini，仅安装原版时使用原版 |
+| `start_ink_r4_mini.bat` 或 `start_ink_r4_mini_gpu.bat` | 指定 Mini 普通版，后者使用 GPU 加速 |
+| `start_ink_r4.bat` | 指定已安装的原版 R4 |
+
+### 数学公式试写
+
+安装公式模型后，在「展示与测试」点「公式」，或输入 `$x²+y²=z²$`，再点「生成本地预览」。无需个人档案样本即可试写纯公式。混排时，中文正文使用当前档案的汉字模型。点「公式参考图」可让公式临时采用另一张本地手稿的风格。详见[语法、示例与命令行用法](MATHWRITING.md)。
+
+### 原版 R4
+
+[原版 R4 模型权重及说明](https://pan.baidu.com/s/16Kr0x6XsHzCQeci9FsLrHA?pwd=hmnq)　提取码 `hmnq`。旧包单独安装，另留至少 13 GB 可用空间。
+
+```powershell
+.\.venv\Scripts\python.exe tools\model_pack.py --install "..\R4模型权重及说明\shared_models" --variant original
+.\.venv\Scripts\python.exe tools\model_pack.py --variant original
+```
+
+没有模型也可以打开工作室、采集并复核字样、使用普通字体或独立训练英数。
 
 **从墨忆 24、27 或 SDT 升级时**，在原档案里用已确认的样本重新点「开始训练」。R4 保存成对的 `inkr4-photo.npz` 和 `inkr4-photo.json` 或 `inkr4-ipad.npz` 和 `inkr4-ipad.json`。这些文件包含个人字形或轨迹，备份时请成对保存，切勿公开。
 
@@ -63,14 +87,14 @@ py -3.13 -m venv .venv
 
 - [CASIA 手写数据库官网](https://nlpr.ia.ac.cn/databases/handwriting/Home.html) · [官方数据下载](https://nlpr.ia.ac.cn/databases/handwriting/Download.html) · [官方使用条件及商业授权申请联系方式](https://nlpr.ia.ac.cn/databases/handwriting/Application_form.html)
 - 中科院自动化所保留数据库样本的版权。按官网说明，学术研究下载自 2020 年起免填申请表，仍须遵守研究用途、使用范围及引用要求。商业使用须另行联系权利方取得相应许可。请以官网最新条款和你的书面许可为准。
-- 以上入口提供 CASIA 原始数据库及授权信息。R4 权重请从[本页安装章节](#安装墨忆-r4)下载。Git 仓库和网盘模型包均不提供 CASIA 原始数据库、原始笔迹副本或私人档案。
+- 以上入口提供 CASIA 原始数据库及授权信息。模型包与原始数据库分开管理。Git 仓库和网盘模型包均不提供 CASIA 原始数据库、原始笔迹副本或私人档案。
 - 项目的代码许可和外部链接均不授予数据库或第三方模型的使用、商用或再分发权。使用者应自行核实来源、取得授权并遵守条款。项目方不保证第三方资源的可用性、适用性或授权范围，在适用法律允许范围内不对未经授权的下载、使用或传播承担责任。
 
 ## 第一次试写
 
-1. 安装 R4 后，双击 `start.bat`。在左下角新建练习档案，进入「训练笔迹 → 模型多选」。先只勾选「纸上 · 墨忆 R4（静态）」，取消动态和英数项。
+1. 安装 Mini 或原版 R4 后，双击 `start.bat`。在左下角新建练习档案，进入「训练笔迹 → 模型多选」。先只勾选「纸上 · 墨忆 R4（静态）」，取消动态和英数项。
 2. 勾选「另选汉字照片目录或平板单字清单」，点「开始训练」，选择 [examples/photo](examples/photo/) 目录。试动态版时只勾选「纸上 · 墨忆 R4（动态）」，选择 [examples/ipad/manifest.json](examples/ipad/manifest.json)。
-3. 在「展示与测试」输入「山水」，点「生成本地预览」。可调整字号、字距和纸张，保存图片或导出 A4 PDF。未训练英数模型时请只输入汉字。
+3. 在「展示与测试」输入「山水」，点「生成本地预览」。可调整字号、字距和纸张，保存图片或导出 A4 PDF。未训练英数模型时，正文请先只输入汉字。公式内的英数可由公式模型生成。
 4. 若要尝试 GPU 加速，关闭工作室后双击 `start_gpu.bat`，两种入口共用档案和个人参考。底栏显示实际推理设备，GPU 不可用时可回退到 CPU。鼠标悬停可查看原因。
 
 **作者行模式** 会从当前档案前 40 句里已复核的平板记录学习字距、相对大小和起伏。没有可用整句时沿用默认排版。跨字连笔数来自实际标注，目前不生成跨字笔画。
@@ -134,13 +158,15 @@ R4 动态、静态各需至少 4 个不同的有效汉字。建议继续补充�
 .\.venv\Scripts\python.exe -m tests.verify_studio
 ```
 
-安装 R4 后可在临时档案中用合成样本检查静态和动态试写。第二条命令要求实际启用 GPU。最后一条单独验证英数训练，需要 PyTorch CUDA，可以在没有 R4 时运行。
+安装 Mini 或原版 R4 后可在临时档案中用合成样本检查静态和动态试写。Mini 还会验证公式混排。第二条命令要求实际启用 GPU。最后一条单独验证英数训练，需要 PyTorch CUDA，可以在没有 R4 时运行。
 
 ```powershell
 .\.venv\Scripts\python.exe -m tests.verify_models
 .\.venv\Scripts\python.exe -m tests.verify_models --gpu
 .\.venv\Scripts\python.exe -m tests.verify_models --mode latin
 ```
+
+安装公式模型后，运行 `python -m tests.verify_mathwriting_studio` 可检查公式按钮、临时参考图和 PNG、PDF 导出。请使用项目虚拟环境。
 
 可选的平板网页测试说明见[发布与校验](tools/README.md)。测试使用模拟笔事件，实际压感请在目标设备上试写。
 
@@ -155,6 +181,7 @@ R4 动态、静态各需至少 4 个不同的有效汉字。建议继续补充�
 | [handwriting/training](handwriting/training/) | 样本核对、训练任务、英数模型和模型导出 |
 | [handwriting/pen](handwriting/pen/) | 字形结构、笔画、笔压和运笔建模 |
 | [handwriting/render](handwriting/render/) | 模型切换、笔迹生成、排版和 GPU 加速 |
+| [handwriting/formula](handwriting/formula/) | 数学符号推理、公式解析与排版、整页参考图风格估计 |
 | [handwriting/assistant](handwriting/assistant/) | AI 接口、文件访问权限和文档处理 |
 | [handwriting/profiles.py](handwriting/profiles.py) | 本地档案管理与切换 |
 | [inkmotion](inkmotion/) | 平板轨迹、字界对齐、绘制和字号换算 |
@@ -164,6 +191,7 @@ R4 动态、静态各需至少 4 个不同的有效汉字。建议继续补充�
 
 ## 代码与模型来源
 
+- 公式模型使用 [Google Research MathWriting 2024](https://github.com/google-research/google-research/tree/master/mathwriting)。手写数据及其衍生内容适用 CC BY-NC-SA 4.0，源自维基百科的表达式适用 CC BY-SA 4.0。详见[来源与许可](MATHWRITING.md#来源与许可)。
 - R4 训练数据来源为中科院自动化所 [CASIA 手写数据库](https://nlpr.ia.ac.cn/databases/handwriting/Home.html)。参见[数据库使用条件](https://nlpr.ia.ac.cn/databases/handwriting/Application_form.html)及 Liu 等的 *CASIA online and offline Chinese handwriting databases*，ICDAR 2011。代码许可证不授予外部模型或数据的使用、商用或再分发权。
 
 ## 许可证

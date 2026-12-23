@@ -15,5 +15,6 @@ if __name__ == '__main__':
     from handwriting.ui.studio import QApplication, run
     activate()
     app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationDisplayName('墨忆 R4 · GPU 混合推理')
+    from handwriting.render import ink_release
+    app.setApplicationDisplayName(f'墨忆 {ink_release.DISPLAY} · GPU 混合推理')
     sys.exit(run())

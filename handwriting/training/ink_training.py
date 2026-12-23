@@ -383,8 +383,8 @@ def export_model(config,progress,cancel):
           '个人笔迹可能可还原，请妥善保管，勿公开分享。')
     if personal:
         note+=('\n纸上 · 墨忆 Ink Memory IM-S1-R4 包含本人的动态或静态参考。'
-               '生成时需要本机 shared_models/IM-S1-R4，不需要原始训练样本。'
-               '共享模型使用中科院自动化所 CASIA-OLHWDB 和 CASIA-HWDB 训练，不随个人包导出。')
+               '生成时可使用墨忆 R4 Mini 或原版 R4。共享汉字与公式模型不随个人包导出。'
+               '共享模型使用中科院自动化所 CASIA-OLHWDB 和 CASIA-HWDB 训练。')
     if config.assist:
         progress('AI 正在根据训练指标编写模型说明')
         try:

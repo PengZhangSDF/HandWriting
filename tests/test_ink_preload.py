@@ -50,6 +50,25 @@ class PreloadTests(unittest.TestCase):
             self.assertIsNot(first['山'],other['山'])
             self.assertEqual(len(calls),4)
 
+    def test_mini_reuses_only_prepared_references_and_retries_expired_cache(self):
+        import io
+        samples = {"山":np.zeros((96,96), "u1")}
+        packets = []
+        def receive(raw, text, cuda):
+            with np.load(io.BytesIO(raw), allow_pickle=False) as z:
+                packets.append(z["mode"].item())
+                if packets[-1].startswith("prepared-"):
+                    self.assertEqual(set(z.files), {"mode", "text", "key"})
+                    self.assertEqual(z["key"].size, 32)
+                    return preload._EXPIRED
+            return {}
+        with patch.object(ink_release, "MINI", True), patch.object(preload, "_exchange", receive):
+            preload._request("photo", "", samples)
+            preload._request("photo", "", samples)
+            samples["山"][0,0] = 255
+            preload._request("photo", "", samples)
+        self.assertEqual(packets, ["photo", "prepared-photo", "photo", "photo"])
+
     def test_retired_files_never_selected(self):
         self.path.unlink()
         for name in ('writer.pt','ink24-ipad.pt','ink27-ipad.pt','ink27-ipad.json'):

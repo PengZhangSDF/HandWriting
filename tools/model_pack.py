@@ -1,22 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Verify or install the pinned, separate IM-S1-R4 folder using only the standard library."""
+"""Install or verify a pinned R4, Mini + MathWriting, or formula-only package."""
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+
+from handwriting.model_catalog import RELEASES, MATH, SCALE, detect
+
 STORE = ROOT / "shared_models"
-RELEASE = "IM-S1-R4"
-FILE_COUNT = 14060
-MANIFEST = RELEASE + "/files.json"
-PINNED = {
-    MANIFEST: "fa0731626eae22aaf335e55b35b76e8b7d480be3012a23d87167f3e11df4246f",
-    "active-ink.json": "16656168f1d305b7f466f540503ae19c478b17f48abe9b37775bfc7d456ec0b9",
-    "layout/native-scale.json": "f06e6f18a99ea9e54ef2486815ae3094e6c98ee06c4ef1c25ed66207462690b3",
-}
 
 
 def local(folder, name):
@@ -26,24 +24,31 @@ def local(folder, name):
     return path
 
 
-def entries(folder):
-    # Authenticate the complete manifest before using its paths. Never walk
-    # an installation, profiles or an adjacent database to decide what to copy.
-    raw = local(folder, MANIFEST).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != PINNED[MANIFEST]:
-        raise ValueError("R4 文件清单不匹配，请核对模型版本。")
-    info = json.loads(raw)
-    if info["version"] != RELEASE or len(info["files"]) != FILE_COUNT:
-        raise ValueError("R4 文件清单版本或数量不符。")
-    yield from PINNED.items()
-    for name, digest in info["files"].items():
-        yield RELEASE + "/" + name, digest
+def entries(folder, variant=None):
+    variant = variant or detect(folder)
+    if variant != "math":
+        release = RELEASES[variant]
+        manifest = release.name + "/files.json"
+        raw = local(folder, manifest).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != release.digest:
+            raise ValueError(f"{release.label} 文件清单不匹配，请核对模型版本。")
+        info = json.loads(raw)
+        if info["version"] != release.name or len(info["files"]) != release.count:
+            raise ValueError("文件清单版本或数量不符。")
+        yield manifest, release.digest
+        yield release.active, release.active_digest
+        yield "layout/native-scale.json", SCALE
+        for name, digest in info["files"].items():
+            yield release.name + "/" + name, digest
+    if variant in ("mini", "math"):
+        for name, digest in MATH.items():
+            yield "mathwriting/" + name, digest
 
 
-def check(source, dest=None):
+def check(source, dest=None, variant=None):
     source = Path(os.path.abspath(source))
     count = 0
-    for name, expected in entries(source):
+    for name, expected in entries(source, variant):
         path = local(source, name)
         with path.open("rb") as src:
             if dest is None:
@@ -64,22 +69,58 @@ def check(source, dest=None):
     return count
 
 
-def install(source, folder=STORE):
-    if folder.exists() or folder.is_symlink():
-        raise ValueError("目标已存在。请先关闭工作室，备份并移走旧的 shared_models 文件夹。")
+def install(source, folder=STORE, variant=None):
+    """Stage only verified files. Existing installations may share layout and math."""
+    source = Path(os.path.abspath(source))
+    folder = Path(os.path.abspath(folder))
+    variant = variant or detect(source)
+    if folder.resolve() != folder or (folder.exists() and not folder.is_dir()):
+        raise ValueError("模型目标目录无效。")
+    release = RELEASES.get(variant)
+    if release and any(os.path.lexists(folder / name) for name in (release.active, release.name)):
+        raise ValueError(f"{release.label} 已存在。请先校验本机安装，或备份并移走相应版本。")
     with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
         staging = Path(temp) / "shared_models"
-        count = check(source, staging)
-        staging.rename(folder)
-    return count
+        count = check(source, staging, variant)
+        if not folder.exists():
+            staging.rename(folder)
+            return count
+
+        # Only the two shared components may be reused, and only after validation.
+        pending = []
+        for part in sorted(staging.iterdir(), key=lambda p: p.name.startswith("active-")):
+            target = folder / part.name
+            if not os.path.lexists(target):
+                pending.append((part, target))
+                continue
+            if part.name == "mathwriting":
+                check(folder, variant="math")
+            elif part.name == "layout":
+                if hashlib.sha256(local(folder, "layout/native-scale.json").read_bytes()).hexdigest() != SCALE:
+                    raise ValueError("原有布局文件不匹配，请先备份并移走 layout。")
+            else:
+                raise ValueError(f"{part.name} 已存在，安装已取消。")
+        moved = []
+        try:
+            for part, target in pending:
+                part.rename(target)
+                moved.append((part, target))
+        except OSError:
+            for part, target in reversed(moved):
+                target.rename(part)
+            raise
+        return count
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="本地校验或安装 IM-S1-R4，不下载或上传任何文件。")
-    parser.add_argument("--install", type=Path, metavar="DIR", help="已获授权的 R4 shared_models 文件夹")
+    parser = argparse.ArgumentParser(description="本地安装或校验墨忆和数学公式模型，不下载或上传文件。")
+    parser.add_argument("--install", type=Path, metavar="DIR", help="已获授权的 shared_models 文件夹")
+    parser.add_argument("--variant", choices=(*RELEASES, "math"),
+                        help="mini 包含公式，original 为原版 R4，math 仅处理公式。默认优先识别 Mini。")
     args = parser.parse_args()
+    variant = args.variant or detect(args.install or STORE)
     try:
-        count = install(args.install) if args.install else check(STORE)
+        count = install(args.install, variant=variant) if args.install else check(STORE, variant=variant)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
-    print(f"{RELEASE} 校验通过，共 {count} 个文件。")
+    print(f"{variant} 校验通过，共 {count} 个文件。")

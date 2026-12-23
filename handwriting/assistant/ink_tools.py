@@ -35,6 +35,7 @@ SYSTEM = """你是纸上工作室的手写排版助手。使用当前档案的�
 list_files {"path":".","root":"work"} 查看单层文件名，最多200项。相对路径以当前工作目录为起点；root 为 models 时相对当前档案的模型目录。用户明确指定其他位置时可传入本机绝对路径，工作区外由程序决定是否向用户申请权限。拒绝后不得重试或寻找替代路径。
 read_file {"file":1,"page":1} 读取选中图片或 PDF 指定页的图像，或文档正文。也可用 {"path":"文件名","root":"work"}，返回的编号可用于排版。图像坐标以校正方向后的整页为准。
 model_info {} 获取可用笔迹和字符。生成字图前按需求检查模型，不能虚构文件或训练成果。
+若 model_info 中公式可用，render 和 fill_blanks 的 text 可以用一对美元符号包住单行 LaTeX 数学式。JSON 示例 {"text":"$x^2+\\\\frac{1}{2}$"}。多字符上下标加花括号，中文写在公式外，长式子另起行。只有汉字参考也可以写公式，无需另录数学符号。没有笔迹参考时仅能用公共字形试写独立公式。
 find_blanks {"file":1,"page":1} 自动追踪印刷填空横线，返回带绿色 L 标记的定位图。遇到填空题先读原件，再调用此工具。标记 L 编号是检测顺序，和题号没有对应保证！必须逐个看清每条线左侧的印刷编号，尤其核对弯曲页首多栏、上下跨行、次序互换和误检。
 fill_blanks {"file":1,"page":1,"style":{"height":18,"spacing":0.76,"shadow":0.12,"jitter":0.65,"color":"#172539"},"answers":[{"line":2,"text":"答案","height":16},{"line":1,"text":"2x"}]}
 使用检测到的 L 编号，将每条短答案居中排在该横线上方。适用于短填空；普通图片或无横线时用 render。所有答案一次传齐，重试时从原图重排。height 是字高占图宽的千分比，建议匹配附近印刷字，随透视大小微调，中英文公式要清楚；每个答案可覆盖 style 参数。工具会跟随纸张弯曲、倾角、明暗自动绘制，angle 仅用于额外微调，gap 是字底距横线的间隙，默认 1.7。算法复杂度用大写 O 和圆括号，避免冗长说明。核对作答对应关系、上标、公式易读性和是否压字再导出。
@@ -143,6 +144,11 @@ def handwriting_inputs(text,seed):
     if mode in ink_modes.STANDARD:
         from handwriting.render import ink_personal
         return ink_personal.inputs(text,seed,mode)
+    if '$' in text:
+        from handwriting.formula import ink_math
+        mixed=ink_math.prepare(text,seed,mode,lambda body: handwriting_inputs(body,seed))
+        if mixed is not None:
+            return mixed
     from handwriting.render import neural
     if not text.strip() or len(text)>10000:
         raise ValueError('每段请输入 1 至 10,000 个字符')
@@ -205,7 +211,19 @@ def wrap_text(text,capacity):
     for line in text.split('\n'):
         positions=[]
         advance=0
+        spans={}
+        if '$' in line:
+            from handwriting.formula.ink_math import INLINE
+            spans={m.start():m.end() for m in INLINE.finditer(line)}
+        skip=0
         for i,c in enumerate(line):
+            if i<skip: continue
+            if i in spans:
+                skip=spans[i]
+                step=.42*(skip-i)
+                positions.append((i,advance,advance+step))
+                advance+=step
+                continue
             step=0.82 if unicodedata.east_asian_width(c) in ('W','F') else .42
             if not c.isspace():
                 positions.append((i,advance,advance+step))
@@ -285,7 +303,15 @@ class Toolbox:
 
     def call(self,tool,args):
         if tool=='model_info':
-            return json.dumps(info(self.access),ensure_ascii=False),[]
+            # Keep shared formula availability separate from the personal
+            # training state used by the studio's profile and training tabs.
+            state=info(self.access)
+            from handwriting.formula.math_ink import MODEL
+            from handwriting.formula.math_fit import FIT
+            from handwriting.formula.math_transfer import WEIGHTS
+            state['公式']=dict(ready=all(p.is_file() for p in (MODEL,FIT,WEIGHTS)),
+                               syntax='$...$',shared=True,requires_symbol_samples=False)
+            return json.dumps(state,ensure_ascii=False),[]
         if tool in ('render','fill_blanks'):
             if self.access.profile.id != profiles.current.id or self.access.models != profiles.current.models:
                 raise AccessDenied('档案已变更，请重新发起任务')

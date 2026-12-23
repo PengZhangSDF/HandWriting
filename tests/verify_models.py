@@ -74,6 +74,13 @@ def verify(modes, gpu=False):
                         print("CUDA", status["name"], flush=True)
                     if not ink_tools.handwriting("山水", 42).getbbox():
                         raise RuntimeError(f"{mode} 排版为空")
+                    if ink_release.MINI:
+                        mixed = r"山$x^2+\frac{1}{2}$水"
+                        tiles, style = ink_tools.handwriting_inputs(mixed, 42)
+                        if len(list(tiles)) != 2 or set(style["formulas"]) != {1}:
+                            raise RuntimeError("公式与汉字分段异常")
+                        if not ink_tools.handwriting(mixed, 42).getbbox():
+                            raise RuntimeError("公式混排为空")
                     print(f"PASS {mode}", flush=True)
     finally:
         ink_preload._shutdown()

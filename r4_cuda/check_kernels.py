@@ -9,9 +9,10 @@ from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent / 'shared_models' / 'IM-S1-R4'
+ROOT = Path(sys.executable).resolve().parents[1]
 if (not sys.flags.isolated or not sys.flags.dont_write_bytecode
-        or Path(sys.executable).resolve().parents[1] != ROOT):
+        or ROOT.parent != HERE.parent / 'shared_models'
+        or ROOT.name not in ('IM-S1-R4', 'IM-S1-R4-Mini')):
     raise SystemExit(r'请使用 .\shared_models\IM-S1-R4\runtime\python.exe -B -I r4_cuda\check_kernels.py')
 
 import numpy as np

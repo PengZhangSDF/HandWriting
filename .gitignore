@@ -102,3 +102,12 @@ IM-S1-R4/
 *.pyd
 *.dll
 *.exe
+
+# Runtime bundles and personal references
+IM-S1-R4-Mini*/
+IM-S1-R4-Compact/
+*.r4
+*.r4path
+*.r4paths
+*.r4lib
+/R4-Mini及数学公式模型/

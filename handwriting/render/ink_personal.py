@@ -51,6 +51,11 @@ def inputs(text, seed, mode=None):
     from handwriting.render import neural
     profile = profiles.current
     mode = ink_modes.normalize(mode or ink_modes.current(profile))
+    if '$' in text:
+        from handwriting.formula import ink_math
+        mixed = ink_math.prepare(text,seed,mode,lambda body: inputs(body,seed,mode))
+        if mixed is not None:
+            return mixed
     path = ink_release.require_personal(profile, mode)
     labels = [c for c in text.translate(hand_layout.MAP) if not c.isspace()]
     symbols = [c for c in labels if c in latin_model.CHARS]
@@ -79,5 +84,7 @@ def generate(text, seed, *, mode=None, tiles_only=False):
         raise ValueError('文字过长，请分段插入')
     tiles, style = inputs(text,seed,mode)
     if tiles_only:
+        if style and 'formulas' in style:
+            raise ValueError('二维公式请使用整行生成')
         return list(tiles)
     return hand_layout.compose(lines,tiles,random.Random(seed),style=style)

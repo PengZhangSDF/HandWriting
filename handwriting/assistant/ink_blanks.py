@@ -116,7 +116,11 @@ def fill(im,curves,answers,style,seed):
             raise ValueError('横线内容应为非空短答案')
         opt={**style,**entry}
         jitter=number(opt,'jitter',.65,0,1.5)
-        formula=any(ch in txt for ch in '()+/=×²³')
+        typeset=False
+        if '$' in txt:
+            from handwriting.formula.ink_math import INLINE
+            typeset=bool(INLINE.search(txt))
+        formula=typeset or any(ch in txt for ch in '()+/=×²³')
         spacing=number(opt,'spacing',.78,.25,2)
         if formula:
             spacing=max(1.12,spacing)
@@ -129,9 +133,11 @@ def fill(im,curves,answers,style,seed):
             target*=.81
         factor=target/ink.shape[0]
         width=min((r-x)*.89,ink.shape[1]*factor)
-        if formula:
+        # Already typeset formulas have a learned aspect ratio. Shrink
+        # uniformly on a short rule instead of stretching just one axis.
+        if formula and not typeset:
             width=min((r-x)*.91,width*1.12)
-        height=min(target,width/ink.shape[1]*ink.shape[0]*1.3)
+        height=min(target,width/ink.shape[1]*ink.shape[0]*(1 if typeset else 1.3))
         if height<5:
             raise ValueError('横线太短，请精简答案 '+txt[:15])
         mid=(x+r)/2+number(opt,'offset',0,-.35,.35)*(r-x)

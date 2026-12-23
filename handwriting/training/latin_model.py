@@ -167,7 +167,8 @@ def load(stamp):
         variants[c].append(i)
     net = Adapter(len(state['labels']))
     net.load_state_dict(state['net'])
-    return net.to(n.device()).eval(), variants
+    device = n.device() if torch.cuda.is_available() else torch.device('cpu')
+    return net.to(device).eval(), variants
 
 
 @profiles.bind
@@ -180,7 +181,7 @@ def _profile(profile):
 @torch.inference_mode()
 def predict(chars, rng):
     net, variants = load(CHECKPOINT.stat().st_mtime_ns)
-    ids = torch.tensor([rng.choice(variants[c]) for c in chars], device=n.device())
+    ids = torch.tensor([rng.choice(variants[c]) for c in chars], device=net.codes.weight.device)
     return net(ids).sigmoid()[:, 0].mul(255).round().byte().cpu().numpy()
 
 
