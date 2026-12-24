@@ -1,11 +1,11 @@
 # 纸上 · 手写工作室
 
 > [!IMPORTANT]
-> **[百度网盘下载 R4 Mini 普通版及数学公式模型](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`
+> **推荐下载 [R4 Mini 普通版及数学公式模型（百度网盘）](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`
 >
-> [安装模型](#安装墨忆-r4) · [公式示例](MATHWRITING.md) · [用合成字试写](#第一次试写)　已有原版 R4 的个人参考可继续使用。
+> [安装模型](#安装墨忆-r4) · [公式示例](MATHWRITING.md) · [用合成字试写](#第一次试写)
 >
-> **[下载原版 R4](https://pan.baidu.com/s/16Kr0x6XsHzCQeci9FsLrHA?pwd=hmnq)**　提取码 `hmnq`　·　仅含原版，不含 Mini 和公式模型。
+> R4 标准版（原版）不再推荐下载，已安装的用户可继续使用。[标准版下载与安装](#原版-r4)
 >
 > **R4、Mini 和公式模型均使用中国科学院自动化研究所的 CASIA-OLHWDB 和 CASIA-HWDB 训练。** 公式模型还使用 Google Research MathWriting 2024。请阅读[数据使用条件](#casia-官方下载授权与免责说明)和随包许可。仅供获授权的本机非商业研究使用，禁止第三方再发布受限模型。运行时无需下载原始数据库。
 
@@ -48,7 +48,7 @@ py -3.13 -m venv .venv
 
 ### Mini 普通版和数学公式模型
 
-Mini 覆盖 6,763 个汉字，支持静态照片和动态笔迹。它独立运行，可以沿用原版 R4 的个人参考。压缩会影响部分字的分笔和墨迹。两个版本的生成结果可能不同。
+推荐安装 R4 Mini 普通版。它覆盖 6,763 个汉字，支持静态照片和动态笔迹。可直接沿用原版 R4 的个人参考，无需下载标准版。压缩会影响部分字的分笔和墨迹。两个版本的生成结果可能不同。
 
 **[百度网盘下载 R4 Mini 普通版及数学公式模型](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`。模型包约 2.11 GB。请确认已获使用授权。
 
@@ -74,7 +74,9 @@ Mini 覆盖 6,763 个汉字，支持静态照片和动态笔迹。它独立运�
 
 ### 原版 R4
 
-[原版 R4 模型权重及说明](https://pan.baidu.com/s/16Kr0x6XsHzCQeci9FsLrHA?pwd=hmnq)　提取码 `hmnq`。旧包单独安装，另留至少 13 GB 可用空间。
+**R4 标准版（原版）不再推荐下载。** 已安装的用户可继续使用。标准版不含 Mini 和数学公式模型。
+
+[下载 R4 标准版模型权重及说明](https://pan.baidu.com/s/16Kr0x6XsHzCQeci9FsLrHA?pwd=hmnq)　提取码 `hmnq`。标准版需单独安装，请另留至少 13 GB 可用空间。
 
 ```powershell
 .\.venv\Scripts\python.exe tools\model_pack.py --install "..\R4模型权重及说明\shared_models" --variant original
@@ -94,7 +96,9 @@ Mini 覆盖 6,763 个汉字，支持静态照片和动态笔迹。它独立运�
 
 ## 第一次试写
 
-1. 安装 Mini 或原版 R4 后，双击 `start.bat`。在左下角新建练习档案，进入「训练笔迹 → 模型多选」。先只勾选「纸上 · 墨忆 R4（静态）」，取消动态和英数项。
+尚未安装汉字模型时，请先[安装 R4 Mini 普通版](#安装墨忆-r4)。已安装原版 R4 的用户可直接按以下步骤试写。
+
+1. 双击 `start.bat`。在左下角新建练习档案，进入「训练笔迹 → 模型多选」。先只勾选「纸上 · 墨忆 R4（静态）」，取消动态和英数项。
 2. 勾选「另选汉字照片目录或平板单字清单」，点「开始训练」，选择 [examples/photo](examples/photo/) 目录。试动态版时只勾选「纸上 · 墨忆 R4（动态）」，选择 [examples/ipad/manifest.json](examples/ipad/manifest.json)。
 3. 在「展示与测试」输入「山水」，点「生成本地预览」。可调整字号、字距和纸张，保存图片或导出 A4 PDF。未训练英数模型时，正文请先只输入汉字。公式内的英数可由公式模型生成。
 4. 若要尝试 GPU 加速，关闭工作室后双击 `start_gpu.bat`，两种入口共用档案和个人参考。底栏显示实际推理设备，GPU 不可用时可回退到 CPU。鼠标悬停可查看原因。

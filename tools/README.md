@@ -2,7 +2,7 @@
 
 ## 安装与校验
 
-**[百度网盘下载 R4 Mini 普通版及数学公式模型](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`
+**推荐下载 [R4 Mini 普通版及数学公式模型（百度网盘）](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`
 
 请先阅读[模型安装说明](../README.md#安装墨忆-r4)和随包 `NOTICE.md`。使用 Python 3.13 在项目根目录运行。安装工具仅依赖标准库。
 
@@ -22,7 +22,7 @@ python tools/model_pack.py --variant math
 
 全新安装在临时目录核实后生效。已有其他版本时，只添加缺少的组件，复用校验一致的布局和公式目录。同版存在时请先执行校验。修复前关闭工作室，备份并移走出错的模型目录和对应启用配置。请勿删除自己的笔迹档案。
 
-- 原版下载见[原版 R4](../README.md#原版-r4)。原版分享不包含 Mini 或公式模型。
+- R4 标准版（原版）不再推荐下载，仍保留[下载链接和安装说明](../README.md#原版-r4)。
 - [公式使用和许可](../MATHWRITING.md) · [CASIA 官方下载及授权](../README.md#casia-官方下载授权与免责说明) · [离线自检](../README.md#离线自检) · [GPU 校验](../r4_cuda/README.md)
 - 提交前检查 `git diff --cached --stat` 和 `git diff --cached --check`，禁止将本地模型、原始数据或个人导出包提交到 Git。
 
