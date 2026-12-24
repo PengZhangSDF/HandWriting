@@ -347,8 +347,7 @@ class EasterStroke(QWidget):
     """Draw a greeting stroke by stroke from the local practice paths."""
     def __init__(self,parent):
         super().__init__(parent)
-        import gzip
-        import json
+        import gzip,json
         with gzip.open(ASSETS/'medians.json.gz','rt',encoding='utf8') as f:
             paths=json.load(f)['paths']
         self.strokes=[]
@@ -465,7 +464,7 @@ class Drop(QFrame):
         img=label(box)
         img.setPixmap(icon('upload','#397363',28).pixmap(28,28))
         img.setAlignment(Qt.AlignCenter)
-        label(box,'点击选择或拖入图片').setAlignment(Qt.AlignCenter)
+        label(box,'点击选择或拖入采集表、日常笔记').setAlignment(Qt.AlignCenter)
         label(box,'JPG、PNG、WebP、BMP 或 TIFF，支持多选','small').setAlignment(Qt.AlignCenter)
         box.addStretch()
         self.setMinimumHeight(106)
@@ -856,7 +855,9 @@ class ReviewDialog(QDialog):
     def __init__(self,parent,batch,name):
         super().__init__(parent)
         self.setWindowTitle('核对训练样本 · '+name)
-        self.resize(min(1080,parent.width()),min(820,parent.height()))
+        self.word_review=getattr(batch,'word',False)
+        height=294+115*((len(batch.tiles)+9)//10) if self.word_review else 820
+        self.resize(min(1080,parent.width()),min(height,parent.height()))
         stack=layout(self,pad=18)
         special=batch.page==code_sheet.ID
         from handwriting.capture import latin_sheet
@@ -866,7 +867,11 @@ class ReviewDialog(QDialog):
         self.tip=label(stack,batch.tip,'muted',True)
         self.batch=batch
         if batch.notes:
-            label(stack,'绿色选中，红色跳过。右键查看原图、改字或调整字界。分数用于筛选，不代表准确率。组号仅区分本页笔迹，请核对书写者。','small',True)
+            if self.word_review:
+                label(stack,'按顺序核对每格的笔迹和大小写。点击选用清晰的字样，绿色表示选中。','small',True)
+            else:
+                label(stack,'绿色选中，红色跳过。右键查看原图、改字或调整字界。分数用于筛选，不代表准确率。组号仅区分本页笔迹，请核对书写者。','small',True)
+                label(stack,'字母和数字需手动选中。确认导入后，汉字存入笔记库，英数计入训练样本。注意 0/O、1/l/I 和大小写。','small',True)
             if any(g.label=='□' for g in batch.notes):
                 label(stack,'□ 保留了未认出的笔迹。请右键填写正确的字，改字后才能导入。','warning',True)
             tools=row(stack)
@@ -879,9 +884,15 @@ class ReviewDialog(QDialog):
             self.filter.addItems(['全部字样','只看待核对','只看推荐','只看重切后采用'])
             if any(g.label=='□' for g in batch.notes):
                 self.filter.addItem('只看未识别')
+            self.filter.addItem('只看英数','latin')
             tools.addWidget(self.filter)
             tools.addStretch()
-            button(tools,'选中本组推荐',self.select_recommended)
+            if self.word_review:
+                self.groups.hide()
+                self.filter.hide()
+                button(tools,'选中当前英数',self.select_letters)
+            else:
+                button(tools,'选中本组推荐',self.select_recommended)
             button(tools,'清空全部',lambda:self.mark(set()))
         else:
             label(stack,'绿色为选中，红色为跳过。点击可切换，空白不可选。'+
@@ -940,7 +951,10 @@ class ReviewDialog(QDialog):
         self.update_count()
 
     def bind_note(self,opt,g):
-        opt.setText(f'{g.label}  {g.score}分\n组{g.writer or "?"} · '+('推荐' if g.recommended else '待核'))
+        if self.word_review:
+            opt.setText(g.label)
+        else:
+            opt.setText(f'{g.label}  {g.score}分\n组{g.writer or "?"} · '+('推荐' if g.recommended else '待核'))
         opt.setToolTip(f'第 {g.line+1} 行第 {g.position+1} 字 · '+(g.reason or '复核一致')+
                        (' · 已重切' if g.retried else '')+'\n右键查看原图、更正标签或调整字界')
         opt.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -985,7 +999,9 @@ class ReviewDialog(QDialog):
         visible=0
         for i,opt in enumerate(self.tiles):
             g=self.batch.notes[i]
-            show=(group is None or g.writer==group) and (True,not g.recommended,g.recommended,g.retried,g.label=='□')[mode]
+            match=(g.label.isascii() and g.label.isalnum() if self.filter.currentData()=='latin'
+                   else (True,not g.recommended,g.recommended,g.retried,g.label=='□')[mode])
+            show=(group is None or g.writer==group) and match
             self.grid.removeWidget(opt)
             opt.setVisible(show)
             if show:
@@ -1000,12 +1016,17 @@ class ReviewDialog(QDialog):
             opt.blockSignals(False)
         self.update_count()
 
+    def select_letters(self):
+        self.mark(self.selected()|{i for i,t in enumerate(self.tiles) if not t.isHidden() and
+                  self.batch.notes[i].label.isascii() and self.batch.notes[i].label.isalnum()})
+
     def select_recommended(self):
         group=self.groups.currentData()
         if group is None and len({g.writer for g in self.batch.notes})>1:
             QMessageBox.information(self,'选择笔迹组','请先选择与当前档案相符的一组笔迹。')
             return
-        self.mark({i for i,g in enumerate(self.batch.notes)
+        self.mark({i for i in self.selected() if self.batch.notes[i].label.isascii()}|
+                  {i for i,g in enumerate(self.batch.notes)
                    if g.recommended and (group is None or group==g.writer)})
 
     def review_cell(self,i):
@@ -1164,6 +1185,9 @@ class ReviewDialog(QDialog):
         return {i for i,t in enumerate(self.tiles) if t.isChecked()}
 
     def update_count(self):
-        count=len(self.selected())
-        self.confirm.setText(f'确认导入 {count} 个字样')
+        selected=self.selected()
+        count=len(selected)
+        letters=sum(self.batch.tiles[i][0].isascii() for i in selected) if self.batch.notes else 0
+        self.confirm.setText(f'确认导入 {count} 个字样'+(f' · 英数 {letters}' if 0<letters<count else ''))
+        self.confirm.setMinimumWidth(self.confirm.sizeHint().width())
         self.confirm.setEnabled(count>0)

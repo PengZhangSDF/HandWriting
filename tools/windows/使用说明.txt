@@ -1,0 +1,15 @@
+纸上 · 墨忆 1.4  |  Windows x64 便携版
+
+1. 将整个 ZIP 解压到可写的短路径，例如 D:\InkMemory。双击 InkMemory.exe。请保留 runtime 和其他子目录。首次启动时可先生成空白采集表或手动标注，AI 默认关闭。
+2. Windows 包不含模型。请先阅读《模型说明.md》及模型随附的 NOTICE。关闭软件，把已下载模型的 shared_models 文件夹放到 InkMemory.exe 旁边。已有同名文件夹时请保留原有模型，按需补装子目录。
+3. 推荐 R4 Mini 普通版、字扩展和数学公式。完整包下载 https://pan.baidu.com/s/1aQYfGOZKvEoDwHdgtKfYcg?pwd=pyiz  提取码 pyiz
+4. 离线笔记识别和单词拆字另需 Windows-本机笔记识别 文件夹中的 shared_models\note-ocr。软件与补充模型见 https://github.com/ShiKaXi/HandWriting/releases/tag/v1.4.0
+5. 在当前目录打开 PowerShell，运行 .\runtime\python.exe tools\model_pack.py --variant mini 校验完整包（450 个文件）。将 mini 换成 ocr 可校验笔记识别组件（11 个文件）。
+6. 安装公式模型后，可在「展示与测试」输入 x^2+y^2=z^2 生成预览。试写汉字请先导入并训练个人参考。识别或生成可能出错，务必复核。使用第三方 AI 时，所选资料会发给自行配置的服务商。
+
+适用 Windows 10/11 x64，Mini 要求支持 AVX2、FMA 和 F16C。若出现 DLL 缺失，请安装微软 Visual C++ 2015–2022 x64 运行库。此版使用 CPU，完整英数与旧版神经网络训练请用 CUDA 源码环境。更新前请备份档案，勿分享使用过的程序目录。
+
+项目使用 AGPL-3.0-only。源码及构建说明见 https://github.com/ShiKaXi/HandWriting/tree/v1.4.0
+运行库包含 CPython、PyTorch、OpenCV、ONNX Runtime 等，许可见 runtime\LICENSE.txt 和 runtime\Lib\site-packages 各项目的许可及 dist-info 文件。Qt、PySide6 和 Shiboken 6.10.2 以 LGPLv3 动态链接，允许替换这些库并调试修改版本。许可正文见 assets\Decomposition-LGPL.txt 与 assets\GPL-3.0.txt。上游源码见 https://download.qt.io/archive/qt/6.10/6.10.2/ 和 https://download.qt.io/official_releases/QtForPython/pyside6/ 。开放字形与字体的来源见 assets\README.md。
+
+汉字及公式模型使用中国科学院自动化研究所 CASIA-OLHWDB、CASIA-HWDB，公式还使用 MathWriting。仅限获授权的非商业研究，请勿再分发受限模型。禁止伪造签名、冒充他人及侵犯隐私。

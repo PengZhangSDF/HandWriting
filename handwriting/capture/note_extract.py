@@ -286,7 +286,7 @@ class Glyph:
 
     @property
     def recommended(self):
-        return self.verified and self.score>=80 and not self.reason and self.writer>0
+        return han(self.label) and self.verified and self.score>=80 and not self.reason and self.writer>0
 
 
 def glyph(line,number,pos,ink,raw,l,r):
@@ -343,6 +343,6 @@ def split(page,line,number,strength=1.,flex=1.):
             g=glyph(line,number,pos,ink,raw,cuts[pos],cuts[pos+1])
             if g:
                 if not han(c):
-                    g.reason='英数仅供核对'
+                    g.reason='英数待核对，确认后计入英数样本'
                 results[pos]=g
     return results

@@ -256,8 +256,11 @@ def generate(text,seed,path=None,*,use_pen=True,tiles_only=False,ink_mode=None):
         if modern:
             from handwriting.training import latin_model
             alphabet=latin_model.CHARS
+            note_letters=None
             if any(c in alphabet for c in labels) and not latin_model.CHECKPOINT.is_file():
-                raise FileNotFoundError("当前档案缺少英数模型，请在「模板与训练」导入并训练英数专项表")
+                if not latin_model.available_samples():
+                    raise FileNotFoundError("当前档案缺少英数模型，请导入笔记英数或训练英数专项表")
+                note_letters=iter(latin_model.note_tiles([c for c in labels if c in alphabet],random.Random(seed)))
         net=None
         if any(c not in alphabet for c in labels):
             if not path.is_file():
@@ -289,7 +292,7 @@ def generate(text,seed,path=None,*,use_pen=True,tiles_only=False,ink_mode=None):
             others=[c for c in group if c not in medians and c not in alphabet]
             symbols=[c for c in group if c in alphabet]
             if symbols:
-                letters=iter(latin_model.predict(symbols,rng))
+                letters=note_letters if note_letters is not None else iter(latin_model.predict(symbols,rng))
             if path_chars:
                 pen=iter(pen_model.predict(*net.paths,path_chars,seed=rng.getrandbits(64)))
             if others:

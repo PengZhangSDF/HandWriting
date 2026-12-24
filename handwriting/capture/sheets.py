@@ -21,8 +21,9 @@ assert len(PAGES)==5 and all(len(p)==100 for p in PAGES) and len(set(''.join(PAG
 LATIN_PDF=PDF.with_name('letters-numbers-symbols-A4.pdf')
 assert len(set(LATIN_CHARS))==len(LATIN_CHARS)==100
 
-def latin_files():
-    for root in (HOME/'code', HOME/'approved'):
+def latin_files(*,notes_only=False):
+    roots=(HOME/'note-symbols',) if notes_only else (HOME/'code', HOME/'approved', HOME/'note-symbols')
+    for root in roots:
         for path in sorted(root.glob('*/*-*.png')):
             if path.name.startswith('word-'):
                 continue

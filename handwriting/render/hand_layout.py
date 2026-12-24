@@ -241,8 +241,12 @@ def line_ranges(text,positions,width,extended=()):
     left=None
     previous=-1
     for j,(i,x,right) in enumerate(positions):
-        if j and (i>previous+1 or text[i]=='$' or n.han(text[i]) or text[i] in extended or
-                  ((n.han(text[previous]) or text[previous] in extended) and text[i] not in '，。；：、！？）,.;:!?)')):
+        # A formula occupies one cell but can span many source characters.
+        # The index jump must not push its closing punctuation onto a new line.
+        if (j and text[i] not in '，。；：、！？）”’》】〕〉」』…,.!?;:)]}' and
+                text[previous] not in '（“‘《【〔〈「『([{' and
+                (i>previous+1 or text[i]=='$' or n.han(text[i]) or text[i] in extended or
+                 n.han(text[previous]) or text[previous] in extended)):
             word_start,word_x=j,x
         if left is None:
             left=x
@@ -254,19 +258,39 @@ def line_ranges(text,positions,width,extended=()):
         yield start,j+1
 
 
-def wrapped_rows(lines,masks,rng,spacing,jitter,style,char_styles,width):
+def logical_lines(lines,style):
+    """Split display math out of prose, retaining offsets into the original editor."""
+    if style and 'formula_text' in style:
+        lines=style['formula_text'].split('\n')
+    displays=iter((style or {}).get('display_math',{}).items())
+    block=next(displays,None)
     offset=0
     for line in lines:
+        left=0
+        while block and block[0]<offset+len(line):
+            start,end=block
+            before=line[left:start-offset]
+            if before.strip():
+                yield before,offset+left,False
+            yield line[start-offset:end-offset],start,True
+            left=end-offset
+            block=next(displays,None)
+        if not left or line[left:].strip():
+            yield line[left:],offset+left,False
+        offset+=len(line)+1
+
+
+def wrapped_rows(lines,masks,rng,spacing,jitter,style,char_styles,width):
+    for line,offset,display in logical_lines(lines,style):
         if width is None:
-            yield row(line,masks,rng,spacing,jitter,style,char_styles,offset)
+            yield (*row(line,masks,rng,spacing,jitter,style,char_styles,offset),display)
         else:
             cells=list(glyphs(line,masks,rng,spacing,jitter,style,char_styles,offset))
             positions=((i,x,x+a.shape[1]) for i,x,y,a in cells)
             for start,end in line_ranges(line,positions,width,(style or {}).get('extended',())):
-                yield raster_row(cells[start:end],style,line)
+                yield (*raster_row(cells[start:end],style,line),display)
             if not cells:
-                yield None,0
-        offset+=len(line)+1
+                yield None,0,False
 
 def rotate_row(image,angle):
     if not angle:
@@ -284,9 +308,13 @@ def rotate_row(image,angle):
 def positioned_rows(lines,masks,rng,spacing,leading,jitter,style,char_styles,line_tilt,width):
     line_top=0
     previous_bottom=None
-    for a,dy in wrapped_rows(lines,masks,rng,spacing,jitter,style,char_styles,width):
+    after_display=False
+    blank_space=0
+    line_step=round(123*leading/1.2)
+    for a,dy,display in wrapped_rows(lines,masks,rng,spacing,jitter,style,char_styles,width):
         if a is None:
-            line_top+=round(123*leading/1.2)
+            line_top+=line_step
+            blank_space+=line_step
             continue
         if width and a.shape[1]>width:
             # Only an indivisible token can overflow. Fit just that line.
@@ -304,10 +332,20 @@ def positioned_rows(lines,masks,rng,spacing,leading,jitter,style,char_styles,lin
         if previous_bottom is not None and style and ('formulas' in style or ('native_extent' in style and leading>=1)):
             # Make room for an unusually tall neighbour at ordinary leading.
             extra=max(0,previous_bottom+5-y-y0)
+            if display or after_display:
+                # A fraction can extend much farther above its axis than a
+                # letter. Give it equal space on both sides, measured from ink.
+                gap=max(16,line_step-96+18)
+                extra=previous_bottom+blank_space+gap-y-y0
             line_top+=extra
             y+=extra
+        after_display=display
+        blank_space=0
         previous_bottom=y+y0+h0
-        yield a[y0:y0+h0,x0:x0+w0],y+y0
+        ink=a[y0:y0+h0,x0:x0+w0]
+        if display and width and w0<width:
+            ink=np.pad(ink,((0,0),((width-w0)//2,0)))
+        yield ink,y+y0
         line_top+=round(max(123,a.shape[0]+20)*leading/1.2)
 
 
@@ -318,7 +356,13 @@ def combine_rows(rows):
         r=out[y-top:y-top+a.shape[0],:a.shape[1]]
         np.maximum(r,a,out=r)
     im=Image.fromarray(out)
-    return ImageOps.expand(im.crop(im.getbbox()),18)
+    box=im.getbbox()
+    image=ImageOps.expand(im.crop(box),18)
+    if box and box[0]:
+        # A page containing only centered equations has no left-aligned row
+        # anchoring its ink. Center again after any final fit to page height.
+        image.info['ink_centered']=True
+    return image
 
 
 def page_masks(rows,height):

@@ -1,5 +1,7 @@
 # 纸上 · 手写工作室
 
+**[下载 1.4 版软件与本机识别组件](https://github.com/ShiKaXi/HandWriting/releases/tag/v1.4.0)**　Windows ZIP 不含模型。Android 1.4 安装包内置模型，仅通过发布页的网盘提供，适用于 Android 15 及以上的 arm64-v8a 手机。
+
 > [!IMPORTANT]
 > **推荐下载 [R4 Mini 普通版、数学公式模型及字扩展（百度网盘）](https://pan.baidu.com/s/1aQYfGOZKvEoDwHdgtKfYcg?pwd=pyiz)**　提取码 `pyiz`
 >
@@ -31,6 +33,16 @@
 | AI 设置 | 连接用户自选的视觉服务，验证读图能力，管理辅助开关、各档案的工作目录和文件权限 |
 
 ## 安装与启动
+
+### Windows 便携版
+
+1. 从[发布页](https://github.com/ShiKaXi/HandWriting/releases/tag/v1.4.0)下载 `InkMemory-1.4-Windows-x64.zip`，把整个 ZIP 解压到可写的短路径。双击 `InkMemory.exe` 即可启动。保留 `runtime` 和其余子目录，无需另装 Python。
+2. 下载上方 Mini 完整包，关闭工作室，将包内的 `shared_models` 文件夹放到 `InkMemory.exe` 旁边。已有完整包可直接沿用。需要识别普通笔记或拆分英文单词时，再按下方说明补装 OCR。
+3. 在软件目录打开 PowerShell，执行 `.\runtime\python.exe tools\model_pack.py --variant mini` 校验模型。本文安装命令中的 `.\.venv\Scripts\python.exe` 在便携版中均换成 `.\runtime\python.exe`。
+
+便携版使用 CPU，可训练 Mini 个人参考、试写和导出。完整英数模型训练、旧版神经网络训练及 CUDA 加速请使用源码版。更新时请先备份档案和个人笔迹。使用过的软件目录可能已有个人文件，请勿直接转发。
+
+### 源码版
 
 推荐 Windows 10 或 11、64 位 Python 3.13（含 Tkinter）和 Git。采集表使用系统字体微软雅黑与 Consolas。R4 默认用 CPU 推理。原版要求 AVX2 和 FMA，Mini 需要 x86-64-v3 处理器（含 AVX2、FMA 和 F16C）。可选 GPU 加速需要兼容的 NVIDIA 驱动。独立英数训练和旧版神经网络训练需要支持 PyTorch CUDA 12.8 的 NVIDIA 显卡和驱动。普通字体的手动标注可以在没有训练模型的情况下使用。
 
@@ -83,6 +95,21 @@ py -3.13 -m venv .venv
 
 重新启动工作室，选择有个人参考的 Mini 档案，试写「山瞭喆」。预览下方会列出实际使用缺字推理或字体回退的字。没有安装扩展也可继续使用基础包。若本机字体也缺字，请先安装含该字的字体。推理结果不会写入个人样本。
 
+### 本机笔记识别与单词拆字
+
+从[发布页的网盘](https://github.com/ShiKaXi/HandWriting/releases/tag/v1.4.0)单独下载 `Windows-本机笔记识别`。把下载的文件夹放在软件目录旁，关闭工作室后，在软件目录运行以下命令。源码版请用虚拟环境中的 Python，并更新 `requirements-model.txt` 依赖。
+
+```powershell
+.\runtime\python.exe tools\model_pack.py --install "..\Windows-本机笔记识别\shared_models" --variant ocr
+.\runtime\python.exe tools\model_pack.py --variant ocr
+```
+
+安装工具会校验 11 个文件，包括检测、行识别、手写字复核模型、字表和许可说明。该组件使用 PP-OCRv5、RapidOCR、基于 CASIA-HWDB1.1 的 Handwritten 复核模型与 ONNX Runtime。请保留随附许可。原有 Mini、公式和字扩展均无需替换。
+
+- **整页笔记**　保持 AI 辅助关闭，在「训练笔迹」导入照片。核对页可筛选「只看英数」。英数默认不选，核对后再勾选保存。未安装识别组件时可手动框选。
+- **单词拆字**　点「AI 单词拆字」，框住一个单词，核对拼写和重复字母，点「按此拆字」。此入口在本机处理，照片不会发送至云端。
+- **少样本试写**　安装公式模型并确认至少一个清晰的英文字母后，即可在「展示与测试」试写全部 52 个大小写字母。预览区区分实写与推断，推断字形不会写入样本库。
+
 ### 数学公式试写
 
 安装公式模型后，在「展示与测试」点「公式」，或输入 `$x²+y²=z²$`，再点「生成本地预览」。无需个人档案样本即可试写纯公式。混排时，中文正文使用当前档案的汉字模型。点「公式参考图」可让公式临时采用另一张本地手稿的风格。详见[语法、示例与命令行用法](MATHWRITING.md)。
@@ -113,7 +140,7 @@ py -3.13 -m venv .venv
 
 尚未安装汉字模型时，请先[安装 R4 Mini 普通版](#安装墨忆-r4)。已安装原版 R4 的用户可直接按以下步骤试写。
 
-1. 双击 `start.bat`。在左下角新建练习档案，在「训练笔迹 → 模型多选」选择 R4 Mini，先只勾选「R4 Mini · 静态」，取消动态和英数项。已安装标准版的用户也可选择对应的静态项。
+1. 双击 `InkMemory.exe`（源码版用 `start.bat`）。在左下角新建练习档案，在「训练笔迹 → 模型多选」选择 R4 Mini，先只勾选「R4 Mini · 静态」，取消动态和英数项。已安装标准版的用户也可选择对应的静态项。
 2. 勾选「另选汉字照片目录或平板单字清单」，点「开始训练」，选择 [examples/photo](examples/photo/) 目录。试动态版时只勾选所选版本的「动态」，选择 [examples/ipad/manifest.json](examples/ipad/manifest.json)。
 3. 在「展示与测试」输入「山水」，点「生成本地预览」。可调整字号、字距和纸张，保存图片或导出 A4 PDF。未训练英数模型时，正文请先只输入汉字。公式内的英数可由公式模型生成。
 4. 若要尝试 GPU 加速，关闭工作室后双击 `start_gpu.bat`，两种入口共用档案和个人参考。底栏显示实际推理设备，GPU 不可用时可回退到 CPU。鼠标悬停可查看原因。

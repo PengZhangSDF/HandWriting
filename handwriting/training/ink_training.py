@@ -73,6 +73,7 @@ class Batch:
     tip:str
     suspect:set
     notes:list | None=None
+    word:bool=False
 
 
 def analyse(path, config, progress, cancel, *, access=None, fine=False):
@@ -90,12 +91,16 @@ def analyse(path, config, progress, cancel, *, access=None, fine=False):
         index,tiles=sheets.read_sheet(im,include_code=True)
     except sheets.IncompleteSheet:
         raise
-    except ValueError as exc:
-        if not config.assist:
-            raise ValueError(f'{exc}。普通笔记可开启 AI 辅助或使用手动框选。') from None
+    except ValueError:
         index,tiles=-1,[]
     cancel()
     if index<0:
+        if not config.assist:
+            from handwriting.capture import note_local
+            items,tip,mixed=note_local.extract(im,progress,cancel)
+            cancel()
+            suspect={i for i,g in enumerate(items) if mixed or not g.recommended}
+            return Batch(-1,[(g.label,g.tile,'') for g in items],tip,suspect,items)
         from handwriting.capture import note_vision
         if fine:
             from handwriting.capture.note_fine import extract
@@ -163,9 +168,34 @@ def approve(batch,selected):
         data=[(batch.tiles[i][0],batch.tiles[i][1]) for i in sorted(selected)]
         if any(c=='□' for c,_ in data):
             raise ValueError('请先右键更正未识别的字，或取消选择')
-        model=profiles.current.notes/'model.json'
-        font=json.loads(model.read_text('utf8'))['font'] if model.exists() else 'C:/Windows/Fonts/msyh.ttc'
-        writing.learn(data,font)
+        from handwriting.capture.note_extract import supported,han
+        if any(len(c)!=1 or not supported(c) for c,_ in data):
+            raise ValueError('笔记只接受单个汉字、英文字母或数字')
+        chinese=[(c,tile) for c,tile in data if han(c)]
+        latin=[(c,tile) for c,tile in data if not han(c)]
+        profile=profiles.current
+        profile.practice.mkdir(parents=True,exist_ok=True)
+        with TemporaryDirectory(dir=profile.practice) as tmp:
+            stage=Path(tmp)/'letters'
+            if latin:
+                stage.mkdir()
+                for i,(c,tile) in enumerate(latin):
+                    im=tile.convert('L')
+                    if sum(im.histogram()[77:])<3 or im.getextrema()[0]>54:
+                        raise ValueError(f'请核对「{c}」的笔画或取消勾选')
+                    im.save(stage/f'{ord(c):04x}-{i:04}.png')
+                dest=profile.practice/'note-symbols'
+                dest.mkdir(exist_ok=True)
+                batch_dir=dest/uuid4().hex
+                stage.rename(batch_dir)
+            try:
+                if chinese:
+                    model=profile.notes/'model.json'
+                    font=json.loads(model.read_text('utf8'))['font'] if model.exists() else 'C:/Windows/Fonts/msyh.ttc'
+                    writing.learn(chinese,font)
+            except Exception:
+                if latin:batch_dir.rename(stage)
+                raise
     else:
         sheets.approve(batch.page,batch.tiles,selected)
 
@@ -330,6 +360,18 @@ def train(config,mode,progress,cancel,*,source=None,variant=None):
     inv=inventory()
     latin=mode=='英数'
     if latin and inv['missing']:
+        if not (p.models/'latin.pt').is_file() and any(c.isalpha() and c not in inv['missing'] for c in sheets.LATIN_CHARS):
+            import random
+            from handwriting.training import latin_model
+            from handwriting.training.latin_few import Alphabet,ALPHABET
+            progress('正在从已核对字母估计笔迹，检查 52 个大小写字母')
+            samples=latin_model.partial_samples(random.Random(42))
+            writer=Alphabet(samples)
+            for c in ALPHABET:
+                cancel()
+                writer.tile(c)
+            count=sum(c in samples for c in ALPHABET)
+            return f'已启用字母风格推断 · 实写 {count} 种，推断 {52-count} 种。未生成完整英数模型，补齐其余 {len(inv["missing"])} 种后可训练'
         raise ValueError(f"还缺 {len(inv['missing'])} 个字符，请补写英数表或在平板上录入。已保留原模型")
     if not latin and not sum(inv['counts'][:5]) and not inv['notes']:
         raise ValueError('请先导入汉字表或笔记')
@@ -470,7 +512,7 @@ def save_review(batch,name,selected=None):
                     with z.open(f'{i}-{key}.png','w') as out:
                         getattr(g,key).save(out,'PNG')
             off=batch.suspect if selected is None else set(range(len(records)))-selected
-            meta=dict(profile=profiles.current.id,tip=batch.tip,off=sorted(off),items=records)
+            meta=dict(profile=profiles.current.id,tip=batch.tip,off=sorted(off),items=records,word=batch.word)
             z.writestr('index.json',json.dumps(meta,ensure_ascii=False))
         temp.replace(target)
     return target
@@ -491,4 +533,4 @@ def load_review(path):
         items=[Glyph(**info,tile=read_image(z,i,'tile'),source=read_image(z,i,'source'),
                      ink=read_image(z,i,'ink') if f'{i}-ink.png' in names else None)
                for i,info in enumerate(meta['items'])]
-    return Batch(-1,[(g.label,g.tile,'') for g in items],meta['tip'],set(meta['off']),items)
+    return Batch(-1,[(g.label,g.tile,'') for g in items],meta['tip'],set(meta['off']),items,meta.get('word',False))

@@ -62,7 +62,7 @@ def tokens(expr):
             t=r'\mathbb{'+t+'}'
             if blackboard[-1]>level: blackboard.pop()
         if t in (r'\displaystyle',r'\limits',r'\,',r'\!',r'\;',r'\:',r'\ ',
-                 r'\quad', r'\qquad', r'\textstyle',r'\nolimits', r'\big',r'\Big',r'\bigl',r'\bigr'):
+                 r'\textstyle',r'\nolimits', r'\big',r'\Big',r'\bigl',r'\bigr'):
             continue
         if t in ALIAS:
             t = '-' if t=='−' else '\\'+ALIAS[t]
@@ -147,6 +147,11 @@ class Formula:
             self.pop('}')
             return b
         if t==r'\\': return self.pen.glyph(r'\backslash')
+        if t in (r'\quad',r'\qquad'):
+            # Adjacent cells already contribute normal pen spacing. Leave a
+            # clear gap between two equations without inventing a pen stroke.
+            width = 64 if t==r'\quad' else 128
+            return Box(np.zeros((2,max(1,width-self.pen.spacing)),np.uint8),1)
         if t==r'\_':
             line=self.pen.bar(41)
             line.axis=-32
@@ -313,4 +318,7 @@ class Formula:
         return row(items,self.pen.spacing)
 
     def render(self):
-        return self.sequence()
+        result = self.sequence()
+        if not result.a.any():
+            raise ValueError('公式缺少可书写的内容')
+        return result

@@ -102,6 +102,9 @@ IM-S1-R4/
 *.pyd
 *.dll
 *.exe
+*.apk
+/dist/
+/build/
 
 # Runtime bundles and personal references
 IM-S1-R4-Mini*/

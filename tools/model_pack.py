@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 
-from handwriting.model_catalog import RELEASES, EXTENSION, MATH, SCALE, detect
+from handwriting.model_catalog import RELEASES, EXTENSION, MATH, OCR, SCALE, detect
 
 STORE = ROOT / "shared_models"
 
@@ -26,6 +26,10 @@ def local(folder, name):
 
 def entries(folder, variant=None):
     variant = variant or detect(folder)
+    if variant == "ocr":
+        for name, digest in OCR.items():
+            yield "note-ocr/" + name, digest
+        return
     if variant in RELEASES:
         release = RELEASES[variant]
         manifest = release.name + "/files.json"
@@ -93,7 +97,7 @@ def install(source, folder=STORE, variant=None):
             staging.rename(folder)
             return count
 
-        # Only the two shared components may be reused, and only after validation.
+        # Reuse shared components only after validation.
         pending = []
         for part in sorted(staging.iterdir(), key=lambda p: p.name.startswith("active-")):
             target = folder / part.name
@@ -102,6 +106,8 @@ def install(source, folder=STORE, variant=None):
                 continue
             if part.name == "ink-extension":
                 check(folder, variant="extension")
+            elif part.name == "note-ocr":
+                check(folder, variant="ocr")
             elif part.name == "mathwriting":
                 check(folder, variant="math")
             elif part.name == "layout":
@@ -124,8 +130,8 @@ def install(source, folder=STORE, variant=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="本地安装或校验墨忆和数学公式模型，不下载或上传文件。")
     parser.add_argument("--install", type=Path, metavar="DIR", help="已获授权的 shared_models 文件夹")
-    parser.add_argument("--variant", choices=(*RELEASES, "math", "extension"),
-                        help="mini 包含公式和包内的字扩展，original 为标准版，math 仅处理公式，extension 仅处理字扩展。")
+    parser.add_argument("--variant", choices=(*RELEASES, "math", "extension", "ocr"),
+                        help="mini 包含公式和包内的字扩展，original 为标准版，math 仅处理公式，extension 仅处理字扩展，ocr 仅处理笔记识别。")
     args = parser.parse_args()
     variant = args.variant or detect(args.install or STORE)
     try:

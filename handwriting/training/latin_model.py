@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Generate the reviewed Latin sheet from learned character/variant IDs only."""
 from functools import lru_cache
+from contextlib import contextmanager
+from contextvars import ContextVar
 from hashlib import sha256
 import json
 import cv2
@@ -19,8 +21,7 @@ FORMAT = 'handwritten-id-v1'
 
 
 def collect():
-    # Read only reviewed handwriting. Never borrow a missing label from a
-    # notebook, font, or old model. Word images are retained for inspection.
+    # Only explicitly accepted single-character crops enter the training bank.
     bank = {c: [] for c in CHARS}
     for c, path in sheets.latin_files():
         with Image.open(path) as im:
@@ -183,6 +184,82 @@ def predict(chars, rng):
     net, variants = load(CHECKPOINT.stat().st_mtime_ns)
     ids = torch.tensor([rng.choice(variants[c]) for c in chars], device=net.codes.weight.device)
     return net(ids).sigmoid()[:, 0].mul(255).round().byte().cpu().numpy()
+
+
+_preview=ContextVar('latin_preview',default=None)
+
+
+@contextmanager
+def preview_samples():
+    # Share the selected exemplars across all lines of one preview only.
+    state={'profile':profiles.current,'seen':set(),'inferred':set()}
+    token=_preview.set(state)
+    try:
+        yield state
+    finally:
+        _preview.reset(token)
+
+
+def available_samples():
+    from handwriting.capture.ink_recorder import manifest
+    return next(sheets.latin_files(),None) is not None or manifest(profiles.current,'symbols').is_file()
+
+
+def partial_samples(rng):
+    """One real example per known label, with no inferred data written to disk."""
+    from handwriting.capture.ink_recorder import symbol_images
+    state=_preview.get()
+    profile=profiles.current
+    if state is not None:
+        if profile!=state['profile']:raise ValueError('笔迹档案已切换，请重新试写')
+        if 'samples' in state:return state['samples']
+    bank={}
+    for c,path in sheets.latin_files():
+        bank.setdefault(c,[]).append(path)
+    for c,image in symbol_images(profile):
+        bank.setdefault(c,[]).append(image)
+    result={}
+    for c,items in bank.items():
+        value=rng.choice(items)
+        if isinstance(value,Image.Image):
+            mask=np.asarray(value)
+        else:
+            if not value.resolve().is_relative_to(profile.practice.resolve()):
+                raise ValueError('请检查当前档案中的英数样本路径')
+            with Image.open(value) as im:
+                mask=np.asarray(im.convert('L'))
+        result[c]=place(c,mask)
+    if profile!=profiles.current:raise ValueError('笔迹档案已切换，请重新试写')
+    if state is not None:state['samples']=result
+    return result
+
+
+def note_tiles(chars,rng):
+    from handwriting.training.latin_few import Alphabet
+    samples=partial_samples(rng)
+    state=_preview.get()
+    if state is None:state={'seen':set(),'inferred':set()}
+    out=[]
+    for c in chars:
+        if c in samples:
+            out.append(samples[c].copy())
+            state['seen'].add(c)
+            continue
+        if not any(k.isalpha() for k in samples):
+            raise ValueError('尚未录入「'+c+'」。请先导入清晰的英文字母，或补写此字符。')
+        if 'writer' not in state:state['writer']=Alphabet(samples,rng.randrange(2**31))
+        writer=state['writer']
+        if c.isalnum():
+            out.append(writer.tile(c))
+        else:
+            from handwriting.formula.math_ink import ALIAS
+            token=ALIAS.get(c,c)
+            if len(token)>1:token='\\'+token
+            if token not in writer.pen.bank and token!='.':
+                raise ValueError(f'尚未录入符号「{c}」，请在英数表或平板上补写。')
+            out.append(place(c,writer.pen.glyph(token).a))
+        state['inferred'].add(c)
+    return out
 
 
 def _dot_and_stem(ink):

@@ -271,12 +271,10 @@ def measured_lines(text, seed, spacing=1., jitter=.65):
     text = text.replace('\r\n','\n').replace('\r','\n').expandtabs(4)
     masks,style = handwriting_inputs(text,seed)
     lines=[]
-    offset=0
     rng=random.Random(seed)
-    for line in text.split('\n'):
+    for line,offset,_ in hand_layout.logical_lines(text.split('\n'),style):
         cells=list(hand_layout.glyphs(line,masks,rng,spacing,jitter,style,None,offset))
         lines.append((line,cells))
-        offset+=len(line)+1
     return lines,style
 
 

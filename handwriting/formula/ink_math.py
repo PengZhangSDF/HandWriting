@@ -9,6 +9,7 @@ from contextvars import ContextVar
 import cv2
 import numpy as np
 from handwriting import profiles
+from handwriting.formula import math_input
 from handwriting.formula.math_style import reference,baseline
 from handwriting.formula import math_transfer
 from handwriting.formula.math_ink import Pen
@@ -42,6 +43,10 @@ def writer(profile,mode,seed,calibrated=True):
             if profile!=profiles.current or latin_model.CHECKPOINT!=profile.models/'latin.pt':
                 raise ValueError('生成期间已切换档案')
             letters.update(zip(chunk,latin_model.predict(chunk,rng)))
+    else:
+        from handwriting.training import latin_model
+        if latin_model.available_samples():
+            letters={c:a for c,a in latin_model.partial_samples(random.Random(seed)).items() if c.isalnum()}
     old,cn = reference(profile,mode)
     pen = Pen(seed,baseline(old,letters),letters)
     if calibrated:
@@ -52,9 +57,9 @@ def writer(profile,mode,seed,calibrated=True):
 
 
 def prepare(text,seed,mode,plain):
-    spans = list(INLINE.finditer(text))
-    if not spans: return None
     if len(text)>10000: raise ValueError('每段最多 10,000 个字符')
+    reading = math_input.current(text)
+    if not reading.spans: return None
     profile = profiles.current
     ref = _reference.get()
     if ref is None:
@@ -62,21 +67,31 @@ def prepare(text,seed,mode,plain):
     else:
         from handwriting.formula import math_page
         pen = math_page.writer(ref,seed)
-    body = list(text)
     formulas = {}
     area = 0
-    for m in spans:
-        expr = m['body'].strip()
-        if not expr: raise ValueError('请在 $ 之间输入公式')
-        b = write(expr,pen)
+    for item in reading.spans:
+        if not item.expr: raise ValueError('请在公式标记之间输入公式')
+        try:
+            b = write(item.expr,pen)
+        except ValueError as exc:
+            line = text.count('\n',0,item.start)+1
+            tip = '。若是正文，可取消「自动识别公式」' if item.automatic else ''
+            raise ValueError(f'第 {line} 行公式 · {exc}{tip}') from exc
         area += b.a.size
         if area>24000000: raise ValueError('公式过多，请分段插入')
-        formulas[m.start()] = (m.end(),b)
-        body[m.start():m.end()] = ' '*(m.end()-m.start())
-    body = ''.join(body)
-    masks,style = plain(body) if body.strip() else (iter(()),None)
+        formulas[item.start] = (item.end,b)
+    body = reading.plain()
+    with math_input.use(math_input.Reading(body,())):
+        masks,style = plain(body) if body.strip() else (iter(()),None)
     if profile!=profiles.current: raise ValueError('生成期间已切换档案')
-    return masks,dict(style or {},formulas=formulas)
+    result = dict(style or {},formulas=formulas)
+    displays = {item.start:item.end for item in reading.spans if item.display}
+    if displays:
+        result['display_math'] = displays
+    layout = reading.layout()
+    if layout!=text:
+        result['formula_text'] = layout
+    return masks,result
 
 
 def format_box(b,fmt):

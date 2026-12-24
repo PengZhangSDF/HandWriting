@@ -134,7 +134,7 @@ class Piece:
         if c=='□':
             reason = '未识别，请右键改字'
         elif not ne.han(c):
-            reason = '英数仅供核对'
+            reason = '英数待核对，确认后计入英数样本'
         elif self.edge>.23:
             reason = '边缘疑似截断'
         elif self.confidence<.68 and not (verified and match>.92):

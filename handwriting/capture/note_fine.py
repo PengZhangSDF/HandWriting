@@ -397,7 +397,7 @@ def split(page, line, number, chosen, retry=False):
             if g is None:
                 continue
             if not ne.han(c):
-                g.reason = '未识别，请右键改字' if c == '□' else '英数仅供核对'
+                g.reason = '未识别，请右键改字' if c == '□' else '英数待核对，确认后计入英数样本'
             old = result.get(pos)
             if old is None or (not g.reason, g.quality) > (not old.reason, old.quality):
                 g.retried = retry

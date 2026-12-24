@@ -113,20 +113,24 @@ def inputs(text, seed, mode=None, *, small_symbols=False):
     from handwriting.render import neural
     profile = profiles.current
     mode = ink_modes.normalize(mode or ink_modes.current(profile))
-    if '$' in text:
-        from handwriting.formula import ink_math
-        mixed = ink_math.prepare(text,seed,mode,lambda body: inputs(body,seed,mode))
-        if mixed is not None:
-            return mixed
-    path = ink_release.require_personal(profile, mode)
+    from handwriting.formula import ink_math
+    mixed = ink_math.prepare(text,seed,mode,lambda body: inputs(body,seed,mode,small_symbols=small_symbols))
+    if mixed is not None:
+        return mixed
     labels = [c for c in text.translate(hand_layout.MAP) if not c.isspace()]
     symbols = [c for c in labels if c in latin_model.CHARS]
-    if symbols and not latin_model.CHECKPOINT.is_file():
-        raise ValueError('当前档案缺少英文、数字与符号模型，请先训练英文静态')
     rng = random.Random(seed)
-    predict = latin_model.predict_small if small_symbols else latin_model.predict
-    letters = iter([tile for i in range(0,len(symbols),32)
-                    for tile in predict(symbols[i:i+32],rng)])
+    if symbols and not latin_model.CHECKPOINT.is_file():
+        if not latin_model.available_samples():
+            raise ValueError('当前档案缺少英文、数字与符号模型，请先导入笔记英数或训练英文静态')
+        letters=iter(latin_model.note_tiles(symbols,rng))
+        if len(symbols)==len(labels):
+            return letters,{'small_symbols':True} if small_symbols else None
+    else:
+        predict = latin_model.predict_small if small_symbols else latin_model.predict
+        letters = iter([tile for i in range(0,len(symbols),32)
+                        for tile in predict(symbols[i:i+32],rng)])
+    path = ink_release.require_personal(profile, mode)
     variant = ink_release.VARIANT
     extend = _extension_enabled(variant)
     chars = list(dict.fromkeys(c for c in labels if neural.han(c) or (extend and _extra_han(c))))

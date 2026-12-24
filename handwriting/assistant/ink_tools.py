@@ -160,11 +160,10 @@ def handwriting_inputs(text,seed,*,small_symbols=False):
     if mode in ink_modes.STANDARD:
         from handwriting.render import ink_personal
         return ink_personal.inputs(text,seed,mode,small_symbols=small_symbols)
-    if '$' in text:
-        from handwriting.formula import ink_math
-        mixed=ink_math.prepare(text,seed,mode,lambda body: handwriting_inputs(body,seed))
-        if mixed is not None:
-            return mixed
+    from handwriting.formula import ink_math
+    mixed=ink_math.prepare(text,seed,mode,lambda body: handwriting_inputs(body,seed,small_symbols=small_symbols))
+    if mixed is not None:
+        return mixed
     from handwriting.render import neural
     if not text.strip() or len(text)>10000:
         raise ValueError('每段请输入 1 至 10,000 个字符')
@@ -215,25 +214,30 @@ def handwriting_pages(text,seed,width,height,spacing,leading,jitter,weight,char_
     rows=hand_layout.positioned_rows(text.split('\n'),tiles,random.Random(seed),spacing,
         leading,jitter,style,char_styles,line_tilt,max(1,width-border))
     for mask in hand_layout.page_masks(rows,max(1,height-border)):
-        yield apply_weight(mask,weight)
+        weighted=apply_weight(mask,weight)
+        # Both the GPU and fractional weight paths may create a fresh image.
+        if mask.info.get('ink_centered'):
+            weighted.info['ink_centered']=True
+        yield weighted
 
 
 def wrap_text(text,capacity):
     """Estimated breaks for blocks without measured glyphs."""
     from handwriting.render.hand_layout import line_ranges
+    from handwriting.formula import math_input
+    reading=math_input.current(text)
+    spans={s.start:s.end for s in reading.spans}
     lines=[]
-    for line in text.split('\n'):
+    offset=0
+    for line in reading.layout().split('\n'):
+        source=text[offset:offset+len(line)]
         positions=[]
         advance=0
-        spans={}
-        if '$' in line:
-            from handwriting.formula.ink_math import INLINE
-            spans={m.start():m.end() for m in INLINE.finditer(line)}
         skip=0
         for i,c in enumerate(line):
             if i<skip: continue
-            if i in spans:
-                skip=spans[i]
+            if offset+i in spans:
+                skip=spans[offset+i]-offset
                 step=.42*(skip-i)
                 positions.append((i,advance,advance+step))
                 advance+=step
@@ -243,11 +247,12 @@ def wrap_text(text,capacity):
                 positions.append((i,advance,advance+step))
             advance+=step
         if not positions:
-            lines.append(line)
+            lines.append(source)
         for start,end in line_ranges(line,positions,capacity):
             left=positions[start][0] if start else 0
             right=positions[end][0] if end<len(positions) else len(line)
-            lines.append(line[left:right])
+            lines.append(source[left:right])
+        offset+=len(line)+1
     return '\n'.join(lines)
 
 

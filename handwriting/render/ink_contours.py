@@ -53,6 +53,8 @@ def outline(mask, target, scale):
         raise ValueError('没有可见的笔画，请调大笔画粗细')
     left, top, right, bottom = target
     scale = min(scale, (right-left)/bounds.width(), (bottom-top)/bounds.height())
+    if getattr(mask,'info',{}).get('ink_centered'):
+        left += ((right-left)-bounds.width()*scale)/2
     transform = QTransform().translate(left, top).scale(scale, scale)
     return transform.translate(-bounds.left(), -bounds.top()).map(path)
 

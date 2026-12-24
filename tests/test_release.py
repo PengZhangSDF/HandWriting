@@ -106,6 +106,23 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(scale.read_bytes(), b"existing")
         self.assertEqual(list(dest.iterdir()), [scale.parent])
 
+    def test_ocr_installs_independently_and_rejects_tampering(self):
+        source, _, dest = self.pack("mini")
+        folder = source / "note-ocr"
+        folder.mkdir()
+        (folder / "user.jpg").touch()
+        (folder / "recognizer.onnx").write_bytes(b"test")
+        with patch.object(model_pack, "OCR", {"recognizer.onnx": sha256(b"test").hexdigest()}):
+            self.assertEqual(model_pack.install(source, dest, "mini"), 5)
+            self.assertFalse((dest / "note-ocr").exists())
+            self.assertEqual(model_pack.install(source, dest, "ocr"), 1)
+            self.assertFalse((dest / "note-ocr/user.jpg").exists())
+            self.assertEqual(model_pack.install(source, dest, "ocr"), 1)
+            (dest / "note-ocr/recognizer.onnx").write_bytes(b"bad")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                model_pack.install(source, dest, "ocr")
+            self.assertEqual(model_pack.check(dest, variant="mini"), 5)
+
     def test_mini_requires_intact_math(self):
         source, _, dest = self.pack("mini")
         (source / "mathwriting/page.npz").write_bytes(b"broken")

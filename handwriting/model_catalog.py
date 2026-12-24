@@ -27,6 +27,19 @@ EXTENSION = {
     "weights.pt": "d605c7f7ac9f5a9b01dd78b3fec0d7a0bd2553cd56667d1a2c0856c1d17bd264",
     "NOTICE.md": "f2cfb7de02af33a400773020e05840a42d79672af6af19a1884b4af31ef49973"
 }
+OCR = {
+    "NOTICE.md": "b001f261195f78903f4ec61f84213138ba145e694a61fb798da3e57c270fd970",
+    "recognizer.onnx": "39018dc323dd01358df33d7acd966f036d766a0e2b13e57903bba0474dbfee85",
+    "recognizer.txt": "a5dbfb39b249b5ddf615b4841087ca1c67d5a1694a503b85c5749aa1eea9ef9d",
+    "download/ch_PP-OCRv5_det_mobile.onnx": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
+    "download/ch_PP-OCRv5_rec_mobile.onnx": "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5",
+    "download/ppocrv5_dict.txt": "d1979e9f794c464c0d2e0b70a7fe14dd978e9dc644c0e71f14158cdf8342af1b",
+    "licenses/Handwritten-LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "licenses/ONNX-Runtime-LICENSE.txt": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+    "licenses/ONNX-Runtime-ThirdPartyNotices.txt": "e9e90971a8e75a9a8ac0c6412e29c1202d079998389915aa485f46c816c3b4cc",
+    "licenses/PaddleOCR-LICENSE.txt": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e",
+    "licenses/RapidOCR-LICENSE.txt": "3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333",
+}
 MATH = {
     "layout.json": "7187d994b389aefe668095b65e6d20a0e6bd961132d0ac82a93fc7df4208ae7a",
     "NOTICE.md": "a351aba6f9aa615f2d8b4b306425fe258f7ddcb8a6601484ab5fe993132f6a7e",

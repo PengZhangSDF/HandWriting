@@ -246,8 +246,10 @@ class Notes(unittest.TestCase):
             with self.assertRaises(AccessDenied):
                 ink_training.analyse(self.path, ink_ai.Config(assist=True), self.log.append,
                                      lambda: None, access=Access(), fine=True)
-            with self.assertRaisesRegex(ValueError, '普通笔记'):
-                ink_training.analyse(self.path, ink_ai.Config(), self.log.append, lambda: None, fine=True)
+            with patch('handwriting.capture.note_local.extract',return_value=([],'本机识别',False)) as local:
+                batch=ink_training.analyse(self.path, ink_ai.Config(), self.log.append, lambda: None, fine=True)
+                local.assert_called_once()
+                self.assertEqual(batch.tip,'本机识别')
             remote.assert_not_called()
             with patch.object(ink_training.sheets, 'read_sheet', return_value=(0, [])):
                 remote.return_value = '{}'

@@ -25,6 +25,7 @@ from handwriting.assistant import ink_ai as ai
 from handwriting.assistant import ink_access as access
 from handwriting.assistant import ink_tools as tools
 from handwriting.training import ink_training as training
+from handwriting.formula import math_input
 from handwriting.ui.ink_labels import MODEL_NAME_EN, model_label, training_message
 from handwriting.ui.ink_tablet import TabletPanel
 from handwriting.capture import sheets
@@ -532,7 +533,11 @@ class Studio(QMainWindow):
         inv=training.inventory()
         ready=tools.info()
         trained=[k for k,v in ready.items() if v['ready']]
-        self.model_state.setText('、'.join(trained)+'已训练' if trained else '等待首次训练')
+        can_infer=not ready['英数']['ready'] and any(c.isascii() and c.isalpha() and c not in inv['missing']
+                                                     for c in sheets.LATIN_CHARS)
+        status='、'.join(trained)+'已训练' if trained else ''
+        if can_infer:status+='  ·  可试写全部大小写字母' if status else '可试写全部大小写字母'
+        self.model_state.setText(status or '等待首次训练')
         self.banner_name.setText(p.name)
         self.banner_name.setToolTip(p.name)
         self.banner_desc.setText(f"汉字 {sum(inv['counts'][:5])}   ·   英数 {inv['latin_samples']}   ·   笔记 {inv['notes']+inv['extra']}")
@@ -554,7 +559,7 @@ class Studio(QMainWindow):
             symbol.setStyleSheet('background:#e4f2eb;color:#136352;border-radius:10px;font-weight:600;' if count>=100 else 'background:#edf1ee;color:#53665d;border-radius:10px;')
             num.setText(f'{count} / 100')
         missing=inv['missing'] if inv['latin_samples'] else ''
-        self.missing.setText('英数缺少 '+missing[:20]+('…' if len(missing)>20 else ''))
+        self.missing.setText('完整英数模型还缺 '+missing[:18]+('…' if len(missing)>18 else ''))
         self.missing.setToolTip(missing)
         self.missing.setVisible(bool(missing))
         from handwriting.capture import latin_sheet
@@ -587,8 +592,9 @@ class Studio(QMainWindow):
             tip='快速识别  ·  AI 核对采集表字格。普通笔记发送整页、分行图和疑难单字图，多轮复核可能产生费用。'
         self.local_import.setVisible(not self.config.assist)
         self.assist_state.setVisible(not once)
-        self.notice(self.assist_state,self.config.assist,tip,'本地切分，图片不上传。可在 AI 设置开启笔记识别。')
-        self.drop.setToolTip(tip if self.config.assist else '仅在本机切分，图片不上传。')
+        local='采集表在本地切分，安装笔记识别组件后还可离线识别普通笔记。图片不上传。核对页可筛选「只看英数」。'
+        self.notice(self.assist_state,self.config.assist,tip,local)
+        self.drop.setToolTip(tip if self.config.assist else local)
 
     def selected_models(self):
         return tuple(key for key,box in self.model_checks.items() if box.isChecked())
@@ -625,7 +631,7 @@ class Studio(QMainWindow):
                 if variant=='mini':
                     hints.append('单独保存 Mini 参考，保留标准版。')
             if '英数' in chosen:
-                hints.append('英数需集齐 100 个字符。')
+                hints.append('有实写字母即可试写全部大小写。完整英数模型需集齐 100 个字符。')
                 if assisted:
                     hints.append('英数会向 AI 发送统计和指标。')
             msg=problem or ''.join(hints) or '请选择要训练的项目。'
@@ -721,7 +727,7 @@ class Studio(QMainWindow):
         label(head,'导入训练图片','heading')
         self.assist_state=HintBadge(head)
         head.addStretch()
-        self.local_import=label(head,'本地切分','muted')
+        self.local_import=label(head,'本机识别','muted')
         self.note_mode=QComboBox()
         self.note_mode.addItem('快速识别',False)
         self.note_mode.addItem('精细识别',True)
@@ -747,6 +753,8 @@ class Studio(QMainWindow):
             link.setToolTip('打开 '+path.name)
         bar=row(uploads,gap=5)
         self.action(bar,'手动框选笔记',lambda:self.legacy(True),'pen','link')
+        word=self.action(bar,'AI 单词拆字',self.pick_word,'ai','link')
+        word.setToolTip('从照片中框一个英文单词，核对拼写后按字母切分。全程在本机完成。')
         bar.addStretch()
         self.pending_button=self.action(bar,'待核对',self.resume_review,'check','link')
 
@@ -817,7 +825,7 @@ class Studio(QMainWindow):
             box=QCheckBox(model_label(name,compact=True))
             box.setAccessibleName(model_label(name))
             box.setCursor(Qt.PointingHandCursor)
-            hint=('使用英数表或平板单字图片' if key=='英数' else
+            hint=('使用英数表、已核对的笔记英数或平板单字图片' if key=='英数' else
                   '使用平板单字和已复核整句的轨迹与压感' if key.endswith('ipad') else
                   '使用单字照片和静态参考，只有平板样本时使用笔迹图片')
             box.setProperty('help',hint)
@@ -874,6 +882,86 @@ class Studio(QMainWindow):
         timer.timeout.connect(check)
         timer.start(800)
 
+    def pick_word(self):
+        path,_=QFileDialog.getOpenFileName(self,'选择含英文单词的笔记','','图片 (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)')
+        if not path:return
+        try:
+            with Image.open(path) as src:
+                image=ImageOps.exif_transpose(src).convert('RGB')
+            image.thumbnail((2304,2304),Image.Resampling.LANCZOS)
+        except (OSError,ValueError,Image.DecompressionBombError) as exc:
+            QMessageBox.warning(self,'无法打开照片',str(exc))
+            return
+        dialog=QDialog(self)
+        dialog.setWindowTitle('AI 单词拆字')
+        dialog.resize(840,590)
+        box=layout(dialog,pad=16)
+        label(box,'框选一个英文单词','heading')
+        label(box,'拖动框选，上下稍留空白。已经裁好的单词可直接识别。照片只在本机处理。','muted',True)
+        picture=Picture()
+        picture.show_image(image)
+        picture.selectable=True
+        picture.setCursor(Qt.CrossCursor)
+        box.addWidget(picture,1)
+        bar=row(box)
+        button(bar,'取消',dialog.reject)
+        button(bar,'恢复整图',lambda:picture.show_image(image))
+        bar.addStretch()
+        def confirm():
+            x,y,r,b=picture.selection or (0,0,1,1)
+            if min((r-x)*image.width,(b-y)*image.height)<16:
+                QMessageBox.information(dialog,'选框太小','请重新框选一个完整单词。')
+                return
+            dialog.accept()
+        button(bar,'识别整词',confirm,'ai','primary').setDefault(True)
+        ok=dialog.exec()
+        x,y,r,b=picture.selection or (0,0,1,1)
+        dialog.deleteLater()
+        if not ok:return
+        crop=image.crop((round(x*image.width),round(y*image.height),round(r*image.width),round(b*image.height)))
+        def recognize(progress,cancel):
+            from handwriting.capture import note_local
+            cancel()
+            result=note_local.read_word(crop)
+            cancel()
+            return result
+        self.launch('本机识别单词',recognize,lambda result:self.confirm_word(Path(path).name,*result))
+
+    def confirm_word(self,name,gray,tokens):
+        from handwriting.capture import note_local
+        dialog=QDialog(self)
+        dialog.setWindowTitle('核对单词')
+        dialog.resize(500,350)
+        box=layout(dialog,pad=16)
+        picture=Picture()
+        picture.setMinimumHeight(100)
+        picture.show_image(Image.fromarray(gray))
+        box.addWidget(picture,1)
+        label(box,'请按原图核对大小写和重复字母。识别有误时可直接修改。','muted',True)
+        field=QLineEdit(''.join(t[0] for t in tokens))
+        field.setPlaceholderText('输入图中的英文或数字，不含空格和标点')
+        field.setAccessibleName('单词拼写')
+        box.addWidget(field)
+        error=label(box,'','warning',True)
+        error.hide()
+        bar=row(box)
+        button(bar,'取消',dialog.reject)
+        bar.addStretch()
+        def split():
+            try:
+                dialog.batch=note_local.word_batch(gray,tokens,field.text().strip())
+            except ValueError as exc:
+                error.setText(str(exc))
+                error.show()
+                field.setFocus()
+                return
+            dialog.accept()
+        button(bar,'按此拆字',split,'check','primary').setDefault(True)
+        field.setFocus()
+        ok=dialog.exec()
+        dialog.deleteLater()
+        if ok:self.review_samples(dialog.batch,name)
+
     def pick_images(self,*,flash_once=False):
         if flash_once and (not self.config.official or not self.ready()):
             return
@@ -913,7 +1001,15 @@ class Studio(QMainWindow):
         try:
             if result==QDialog.Accepted:
                 training.approve(batch,dialog.selected())
-                self.record(f'已保存 {len(dialog.selected())} 个样本  ·  '+name)
+                count=sum(batch.tiles[i][0].isascii() for i in dialog.selected()) if batch.notes else 0
+                if count:
+                    usage=('重新训练英数后更新写法' if (profiles.current.models/'latin.pt').is_file()
+                           else '到「展示与测试」试写全部大小写字母' if any(
+                               batch.tiles[i][0].isascii() and batch.tiles[i][0].isalpha() for i in dialog.selected())
+                           else '可直接试写已录入的数字')
+                    self.record(f'已保存 {len(dialog.selected())} 个样本，含英数 {count} 个 · '+usage)
+                else:
+                    self.record(f'已保存 {len(dialog.selected())} 个样本  ·  '+name)
             elif result==ReviewDialog.LATER:
                 training.save_review(batch,saved.stem.rsplit('-',1)[0]+'.jpg' if saved else name,dialog.selected())
                 self.record('已暂存到当前档案，尚未导入  ·  '+name)
@@ -1034,7 +1130,9 @@ class Studio(QMainWindow):
         self.test_text=QTextEdit()
         self.test_text.setAccessibleName('试写内容')
         self.test_text.setPlaceholderText('在这里写下想试写的文字…')
-        self.test_text.setToolTip(r'用 $…$ 插入单行公式，例如 $x^2+\frac{1}{2}$。公式可与正文混排。')
+        self.test_text.setToolTip(
+            r'直接输入 x^2 或 \frac{a+b}{2}，浅绿色标出公式。'
+            '\n也可用 $…$ 指定行内公式，或用 $$…$$ 包住多行公式。')
         self.test_text.setPlainText(self.sample())
         self.test_text.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Ignored)
         self.test_text.setMinimumHeight(86)
@@ -1042,8 +1140,6 @@ class Studio(QMainWindow):
         self.test_text.setStyleSheet('font-size:16px;padding:10px;')
         right.addWidget(self.test_text,5)
         self.locked.append(self.test_text)
-        self.test_text.textChanged.connect(self.update_test_count)
-        self.update_test_count()
         samples=row(right,gap=0)
         for name,value in [('中文','明月松间照\n清泉石上流'),('英文','The quick brown fox\njumps over the lazy dog'),
                 ('数字','0123456789\n1 + 2 = 3'),('混排',None),('笔迹对照','在学习和生活中\n我认真对待每一件事'),
@@ -1142,6 +1238,13 @@ class Studio(QMainWindow):
         options.addWidget(self.author_lines)
         self.locked.append(self.author_lines)
         options.addStretch()
+        self.auto_math=QCheckBox('自动识别公式')
+        self.auto_math.setToolTip(
+            '输入或粘贴后自动识别常见算式和 LaTeX，原文保持不变。\n'
+            '若正文被误识别，可取消勾选。手动标记的公式仍会排版。')
+        options.addWidget(self.auto_math)
+        self.locked.append(self.auto_math)
+        options.addStretch()
         self.math_reference=None
         self.math_reference_tag=None
         self.math_ref_button=self.action(options,'公式参考图',self.pick_math_reference,'photo','link')
@@ -1149,6 +1252,9 @@ class Studio(QMainWindow):
         self.gallery_status=label(head,'参数自动保存','small')
         self.gallery_status.setToolTip('在本机记住排版和纸张参数，不保存试写文字或图片。')
         self.init_gallery_settings()
+        self.test_text.textChanged.connect(self.update_test_count)
+        self.auto_math.toggled.connect(self.update_test_count)
+        self.update_test_count()
         actions=row(right,gap=8)
         self.action(actions,'换个写法',lambda:self.preview(True),'refresh').setFixedHeight(40)
         self.action(actions,'生成本地预览',self.preview,'pen','primary',1).setFixedHeight(40)
@@ -1198,6 +1304,7 @@ class Studio(QMainWindow):
         if type(seed) is int and 0<=seed<2**31:
             self.seed=seed
         self.author_lines.setChecked(data.get('author_lines') is True)
+        self.auto_math.setChecked(data.get('auto_math') is not False)
         # Restore the ordinary A4 orientation before stationery forces portrait.
         for name,combo in (('orientation',self.orientation),('paper',self.paper)):
             index=data.get(name)
@@ -1209,6 +1316,7 @@ class Studio(QMainWindow):
         self.orientation.currentIndexChanged.connect(self.queue_gallery_save)
         self.paper.currentIndexChanged.connect(self.queue_gallery_save)
         self.author_lines.toggled.connect(self.queue_gallery_save)
+        self.auto_math.toggled.connect(self.queue_gallery_save)
 
     def queue_gallery_save(self):
         self.gallery_dirty=True
@@ -1220,7 +1328,8 @@ class Studio(QMainWindow):
         data={name:control.value() for name,control in self.gallery_values.items()}
         data.update(ink=self.ink,seed=self.seed,paper=self.paper.currentIndex(),
                     orientation=self.orientation.currentIndex(),
-                    author_lines=self.author_lines.isChecked())
+                    author_lines=self.author_lines.isChecked(),
+                    auto_math=self.auto_math.isChecked())
         try:
             self.gallery_path.parent.mkdir(parents=True,exist_ok=True)
             output=QSaveFile(str(self.gallery_path))
@@ -1345,8 +1454,27 @@ class Studio(QMainWindow):
         return result
 
     def update_test_count(self):
-        count=len(self.test_text.toPlainText())
-        self.test_count.setText(f'{count:,} / {self.MAX_TEST_CHARS:,} 字符')
+        text=self.test_text.toPlainText()
+        count=len(text)
+        reading=(math_input.read(text,self.auto_math.isChecked()) if count<=self.MAX_TEST_CHARS
+                 else math_input.Reading(text,()))
+        self.math_reading=reading
+        selections=[]
+        if reading.spans:
+            # Extra selections are visual only. Never change the pasted source,
+            # its undo history or our character-format properties.
+            positions=[*self._text_positions(text),len(text.encode('utf-16-le'))//2]
+            for item in reading.spans:
+                highlight=QTextEdit.ExtraSelection()
+                highlight.cursor=QTextCursor(self.test_text.document())
+                highlight.cursor.setPosition(positions[item.start])
+                highlight.cursor.setPosition(positions[item.end],QTextCursor.KeepAnchor)
+                highlight.format.setBackground(QColor('#ddf4ec'))
+                highlight.format.setForeground(QColor('#075b50'))
+                selections.append(highlight)
+        self.test_text.setExtraSelections(selections)
+        prefix=f'{len(selections)} 处公式 · ' if selections else ''
+        self.test_count.setText(f'{prefix}{count:,} / {self.MAX_TEST_CHARS:,} 字符')
         self.test_count.setStyleSheet('color:#ad3026;' if count>self.MAX_TEST_CHARS else '')
 
     def choose_color(self):
@@ -1472,19 +1600,26 @@ class Studio(QMainWindow):
 
     def preview(self,vary=False):
         original_text=self.test_text.toPlainText()
-        from handwriting.formula.ink_math import INLINE,page_reference
-        temporary=self.math_reference if INLINE.search(original_text) else None
-        reference_tag=self.math_reference_tag if temporary is not None else None
-        formula_only=bool(INLINE.search(original_text)) and not INLINE.sub('',original_text).strip()
-        if not formula_only and not any(v['ready'] for v in tools.info().values()):
-            self.gallery_hint.setText('当前档案暂无模型，请先在训练页导入手写样本。')
-            return
-        if vary:
-            self.seed+=1
-            self.queue_gallery_save()
+        from handwriting.formula.ink_math import page_reference
         if len(original_text)>self.MAX_TEST_CHARS:
             self.gallery_hint.setText(f'内容超过 {self.MAX_TEST_CHARS:,} 字符上限，请分段试写。')
             return
+        reading=self.math_reading
+        if reading.source!=original_text:
+            reading=math_input.read(original_text,self.auto_math.isChecked())
+        temporary=self.math_reference if reading.spans else None
+        reference_tag=self.math_reference_tag if temporary is not None else None
+        formula_only=bool(reading.spans) and not reading.plain().strip()
+        if not formula_only and not any(v['ready'] for v in tools.info().values()):
+            from handwriting.training import latin_model
+            from handwriting.render import hand_layout
+            if not (latin_model.available_samples() and all(
+                    c.isspace() or c in latin_model.CHARS for c in reading.plain().translate(hand_layout.MAP))):
+                self.gallery_hint.setText('当前档案暂无模型，请先在训练页导入手写样本。')
+                return
+        if vary:
+            self.seed+=1
+            self.queue_gallery_save()
         size,weight,space,leading,line_tilt,jitter=[s.value() for s in self.sliders]
         paper=self.paper.currentIndex()
         orientation=self.orientation.currentIndex()
@@ -1514,13 +1649,19 @@ class Studio(QMainWindow):
                                                 source,region,margin_mm,scale=size/112))
             return pages
         def render(p,c):
-            with page_reference(temporary):
-                if ink_release.VARIANT!='mini':
-                    return render_with_lines(p,c)
-                from handwriting.render import ink_personal
-                with ink_personal.preview_sources() as used:
+            from handwriting.training import latin_model
+            with page_reference(temporary),math_input.use(reading),latin_model.preview_samples() as latin:
+                if ink_release.VARIANT=='mini':
+                    from handwriting.render import ink_personal
+                    with ink_personal.preview_sources() as used:
+                        result,note=render_with_lines(p,c)
+                    note=' · '.join(filter(None,(note,ink_personal.source_note(used))))
+                else:
                     result,note=render_with_lines(p,c)
-                return result,' · '.join(filter(None,(note,ink_personal.source_note(used))))
+                if latin['seen'] or latin['inferred']:
+                    summary=f"实写英数 {len(latin['seen'])} 种 · 风格推断 {len(latin['inferred'])} 种"
+                    note=' · '.join(filter(None,(note,summary)))
+                return result,note
         def render_with_lines(p,c):
             if not author_lines:
                 return render_pages(p,c),''
@@ -1546,7 +1687,7 @@ class Studio(QMainWindow):
             self.preview_pages=pages
             self.preview_page_index=0
             self.preview_orientation=orientation
-            self.preview_has_math=bool(INLINE.search(original_text))
+            self.preview_has_math=bool(reading.spans)
             self.preview_math_source=reference_tag
             self.picture.selectable=False
             self.picture.setCursor(Qt.ArrowCursor)
