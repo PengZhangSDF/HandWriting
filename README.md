@@ -1,9 +1,9 @@
 # 纸上 · 手写工作室
 
 > [!IMPORTANT]
-> **推荐下载 [R4 Mini 普通版及数学公式模型（百度网盘）](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`
+> **推荐下载 [R4 Mini 普通版、数学公式模型及字扩展（百度网盘）](https://pan.baidu.com/s/1aQYfGOZKvEoDwHdgtKfYcg?pwd=pyiz)**　提取码 `pyiz`
 >
-> 上方链接提供 Mini 和公式基础包（447 个文件）。新版可选的[缺字推理](#mini-缺字推理)需要另装字扩展，当前链接不含该组件。
+> 首次安装请下载完整包（约 2.13 GB）。已安装旧版 Mini 和公式模型的用户可[只补装字扩展](#mini-缺字推理)（约 21 MB），无需重训。
 >
 > [安装模型](#安装墨忆-r4) · [公式示例](MATHWRITING.md) · [用合成字试写](#第一次试写)
 >
@@ -52,17 +52,17 @@ py -3.13 -m venv .venv
 
 推荐安装 R4 Mini 普通版。它覆盖 6,763 个汉字，支持静态照片和动态笔迹。可直接沿用原版 R4 的个人参考，无需下载标准版。压缩会影响部分字的分笔和墨迹。两个版本的生成结果可能不同。
 
-**[百度网盘下载 R4 Mini 普通版及数学公式模型](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`。模型包约 2.11 GB。请确认已获使用授权。
+**[百度网盘下载 R4 Mini 普通版、数学公式模型及字扩展](https://pan.baidu.com/s/1aQYfGOZKvEoDwHdgtKfYcg?pwd=pyiz)**　提取码 `pyiz`。请确认已获使用授权。
 
-1. 下载完整的 `R4-Mini及数学公式模型` 文件夹，放在项目文件夹旁。阅读 `安装与使用范围.txt` 及两个模型目录中的 `NOTICE.md`。安装时请另留至少 2.2 GB 可用空间。
+1. 下载完整的 `R4-Mini及数学公式模型-含字扩展` 文件夹，放在项目文件夹旁。阅读 `安装与使用范围.txt` 及三个模型目录中的 `NOTICE.md`。安装时请另留至少 2.3 GB 可用空间。
 2. 关闭工作室，在项目根目录执行下面两条命令。若下载到了其他位置，请把第一条命令中的路径换成实际的 `shared_models` 目录。
 
 ```powershell
-.\.venv\Scripts\python.exe tools\model_pack.py --install "..\R4-Mini及数学公式模型\shared_models" --variant mini
+.\.venv\Scripts\python.exe tools\model_pack.py --install "..\R4-Mini及数学公式模型-含字扩展\shared_models" --variant mini
 .\.venv\Scripts\python.exe tools\model_pack.py --variant mini
 ```
 
-基础包会校验 447 个文件，含字扩展的完整包会校验 450 个文件。可与原版 R4 共存，已有的同版模型不会被覆盖。只想给原版 R4 增加公式功能时，将两条命令中的 `--variant mini` 都改为 `--variant math`。
+完整安装会校验 **450 个文件**，已包含字扩展。Mini 可与原版 R4 共存，安装工具不会覆盖已有的同版模型。只需公式功能时，见[只安装公式](MATHWRITING.md#只安装公式)。
 
 | 启动方式 | 使用的汉字模型 |
 | --- | --- |
@@ -74,8 +74,7 @@ py -3.13 -m venv .venv
 
 普通版 Mini 的基础字表包含 6,763 个汉字。装好字扩展后，工作室遇到表外汉字时，会结合本机字体的字形和当前档案的其他参考字，在本地生成墨迹。无需重训。标准版和独立模型命令行保持原有处理方式。
 
-- **已安装基础包**　从获准使用的完整包中取出 `shared_models/ink-extension/`，保留目录结构。关闭工作室，在项目根目录运行以下命令。路径按实际保存位置调整。
-- **首次安装完整包**　将第一条命令中的 `--variant extension` 改成 `--variant mini`，一次安装 Mini、公式和字扩展。模型包约 2.13 GB，安装时另留至少 2.3 GB。请同时阅读字扩展的 `NOTICE.md`。
+**旧版升级**　已安装 Mini 和公式基础包（447 个文件）的用户，请先更新工作室代码。模型只需从上方分享下载 `shared_models/ink-extension/` 整个目录（约 21 MB），保留目录层级。关闭工作室，在项目根目录执行以下命令。若下载到了其他位置，请将 `--install` 的路径换成实际的 `shared_models` 目录。升级后应校验通过 450 个文件。
 
 ```powershell
 .\.venv\Scripts\python.exe tools\model_pack.py --install "..\R4-Mini及数学公式模型-含字扩展\shared_models" --variant extension
