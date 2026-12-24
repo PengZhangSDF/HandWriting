@@ -49,6 +49,30 @@ def configure(backend):
         _requested, _fallback, _device = backend, '', {}
 
 
+def switch_variant(variant):
+    """Switch R4 editions between studio jobs and keep the CPU/CUDA preference."""
+    global _selected, _pending, _fallback, _counts
+    if variant == ink_release.VARIANT:
+        return
+    if variant not in ink_release.variants():
+        raise ValueError('请使用工作室的常规入口切换模型')
+    with _LOCK:
+        if _pending is not None:
+            _pending.cancel()
+            _pending = None
+        _selected = None
+        _stop()
+        _cache.clear()
+        _fallback, _counts = '', ()
+        from handwriting.render import ink_r4_refs
+        ink_r4_refs.alphabet.cache_clear()
+        ink_r4_refs.load.cache_clear()
+        extension = sys.modules.get('handwriting.ink_extension.runtime')
+        if extension is not None:
+            extension.clear()
+        ink_release._activate(variant)
+
+
 def backend_status():
     """Nonblocking snapshot for the UI, even while inference holds _LOCK."""
     info = _device
@@ -264,13 +288,15 @@ def images(path, mode, chars):
 
 
 def _warm(source):
-    if source is not _selected:
-        return
-    path, mode, _ = source
-    try:
-        images(path, mode, '')
-    except Exception:
-        LOG.warning('墨忆 R4 预加载未完成，预览时重试', exc_info=True)
+    # A queued job for the previous model must not warm the new worker.
+    with _LOCK:
+        if source is not _selected:
+            return
+        path, mode, _ = source
+        try:
+            images(path, mode, '')
+        except Exception:
+            LOG.warning('墨忆 R4 预加载未完成，预览时重试', exc_info=True)
 
 
 def selection(profile, mode):

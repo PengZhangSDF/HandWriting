@@ -4,7 +4,7 @@
 
 **推荐下载 [R4 Mini 普通版及数学公式模型（百度网盘）](https://pan.baidu.com/s/1LBmpFLc9TODSTzK1fXRWxA?pwd=ds1b)**　提取码 `ds1b`
 
-请先阅读[模型安装说明](../README.md#安装墨忆-r4)和随包 `NOTICE.md`。使用 Python 3.13 在项目根目录运行。安装工具仅依赖标准库。
+上述分享为 447 个文件的基础包，不含可选字扩展。请先阅读[模型安装说明](../README.md#安装墨忆-r4)和随包 `NOTICE.md`。使用 Python 3.13 在项目根目录运行。安装工具仅依赖标准库。
 
 ```powershell
 python tools/model_pack.py --install "..\R4-Mini及数学公式模型\shared_models" --variant mini
@@ -14,13 +14,16 @@ python tools/model_pack.py --variant math
 
 | 选项 | 校验范围 |
 | --- | --- |
-| `--variant mini` | Mini 普通版清单内 437 个文件，加清单本身、启用配置、布局和 7 个公式文件，共 447 个 |
+| `--variant mini` | Mini 普通版清单内 437 个文件，加清单本身、启用配置、布局和 7 个公式文件，共 447 个。有 `ink-extension/` 时同时校验其中 3 个文件，共 450 个 |
+| `--variant extension` | 只安装或校验 Mini 字扩展的 `model.json`、`weights.pt` 与 `NOTICE.md` |
 | `--variant math` | 公式推理的 6 个参数文件与 `NOTICE.md`，可单独安装 |
 | `--variant original` | 原版 R4 的 14,063 个文件，独立安装和校验 |
 
+已安装 Mini 的用户可[仅补装字扩展](../README.md#mini-缺字推理)，无需重装基础包。请将 `--install` 指向包含 `ink-extension/` 的 `shared_models` 目录。
+
 不指定版本时，安装工具检查来源目录，校验工具检查本机安装。两版都存在时优先检查 Mini。程序根据[固定版本与摘要](../handwriting/model_catalog.py)验证清单，再逐项复制和计算 SHA-256。不会复制清单外的模型、数据库、个人笔迹或缓存。
 
-全新安装在临时目录核实后生效。已有其他版本时，只添加缺少的组件，复用校验一致的布局和公式目录。同版存在时请先执行校验。修复前关闭工作室，备份并移走出错的模型目录和对应启用配置。请勿删除自己的笔迹档案。
+全新安装在临时目录核实后生效。已有其他版本时，只添加缺少的组件，复用校验一致的布局、公式和字扩展目录。同版存在时请先执行校验。修复前关闭工作室，备份并移走出错的模型目录和对应启用配置。请勿删除自己的笔迹档案。
 
 - R4 标准版（原版）不再推荐下载，仍保留[下载链接和安装说明](../README.md#原版-r4)。
 - [公式使用和许可](../MATHWRITING.md) · [CASIA 官方下载及授权](../README.md#casia-官方下载授权与免责说明) · [离线自检](../README.md#离线自检) · [GPU 校验](../r4_cuda/README.md)

@@ -173,7 +173,7 @@ class Review(tk.Toplevel):
             canvas.itemconfigure(f'cell{i}',fill=color)
             button.config(text=f'确认本页 {len(self.selected)} 个样本')
         def toggle(i):
-            if not tiles[i][2] or (special and tiles[i][2]=='越界'):
+            if tiles[i][2] in ('','越界','浅墨'):
                 self.selected.symmetric_difference_update({i})
                 update(i)
         def save():

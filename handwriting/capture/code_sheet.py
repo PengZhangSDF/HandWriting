@@ -67,10 +67,11 @@ def create():
     c.showPage()
     c.save()
 
-def read(im):
+def read(im, *, marks=None):
+    from handwriting.assistant import ink_grid
     gray=np.asarray(ImageOps.exif_transpose(im).convert('L'))
-    corners,ids,_=cv2.aruco.ArucoDetector(sheets.ARUCO).detectMarkers(gray)
-    marks={} if ids is None else dict(zip(ids.ravel(),[c[0] for c in corners]))
+    if marks is None:
+        marks=ink_grid.markers(gray,sheets.ARUCO)
     keys=[i for i in range(4) if ID*4+i in marks]
     if len(keys)<3:
         raise ValueError('请使用单页专项表并拍全四角定位标记')
@@ -78,35 +79,15 @@ def read(im):
     dst=np.float32([(x+dx,y+dy) for i,(x,y) in enumerate(sheets.MARKERS) if i in keys
                     for dx,dy in [(-6,-6),(6,-6),(6,6),(-6,6)]])*10
     H,_=cv2.findHomography(src,dst,0)
+    if H is None:
+        raise ValueError('无法校正专项表透视')
     page=cv2.warpPerspective(gray,H,(2100,2970),borderValue=255)
-    binary=cv2.adaptiveThreshold(page,255,cv2.ADAPTIVE_THRESH_GAUSSIAN_C,cv2.THRESH_BINARY_INV,25,10)
-    binary=cv2.morphologyEx(binary,cv2.MORPH_CLOSE,np.ones((3,3),np.uint8))
-    frames={}
-    for cnt in cv2.findContours(binary,cv2.RETR_LIST,cv2.CHAIN_APPROX_SIMPLE)[0]:
-        area=cv2.contourArea(cnt)
-        if not (10200<area<19500 or 89000<area<134000):
-            continue
-        quad=cv2.approxPolyDP(cnt,7,True)
-        if len(quad)!=4 or not cv2.isContourConvex(quad):continue
-        pts=quad[:,0].astype('float32')
-        x,y=pts.mean(0)
-        if area<20000:
-            col,row=round((x-210)/140),round((y-400)/177)
-            if not(0<=col<13 and 0<=row<8): continue
-            idx=row*13+col
-            a,b,w,h=cell(idx)
-        else:
-            col,row=round((x-590)/920),round((y-1872.5)/188)
-            if not(0<=col<2 and 0<=row<5):continue
-            idx=104+row*2+col
-            a,b,w,h=word(idx-104)
-        target=np.float32([[a,b],[a+w,b],[a+w,b+h],[a,b+h]])*10
-        dist=np.linalg.norm(target[:,None]-pts[None],axis=2)
-        if dist.min(1).max()>57:continue
-        if idx not in frames or area>cv2.contourArea(frames[idx]):
-            frames[idx]=pts[dist.argmin(1)]
-    if len(frames)<100:
+    frames=ink_grid.frame_grid(page,8,13,(210,400),(140,177),(120,120))
+    if len(frames)<98 or (len(keys)==3 and len(frames)<103):
         raise ValueError('字格识别不足，请展平纸面后正对拍摄')
+    frames=ink_grid.interpolate(frames,8,13)
+    words=ink_grid.frame_grid(page,5,2,(590,1872.5),(920,188),(880,125))
+    frames.update({104+i:q for i,q in ink_grid.interpolate(words,5,2).items()})
     results=[]
     for i,c in enumerate(list(CHARS)+list(WORDS)):
         a,b,w,h=cell(i) if i<104 else word(i-104)
@@ -114,21 +95,16 @@ def read(im):
         src=frames.get(i,np.float32([[a*10,b*10],[a*10+w,b*10],[a*10+w,b*10+h],[a*10,b*10+h]]))
         mat=cv2.getPerspectiveTransform(src,np.float32([[0,0],[w,0],[w,h],[0,h]]))
         gray=cv2.warpPerspective(page,mat,(w,h))
-        delta=cv2.GaussianBlur(gray,(0,0),10).astype('float32')-gray
-        delta[:6]=delta[-6:]=delta[:,:6]=delta[:,-6:]=0
-        ink=np.clip((delta-29)*4.8,0,255).astype('uint8')
-        _,cc,stats,_=cv2.connectedComponentsWithStats(np.uint8(ink>40))
-        ok=stats[:,4]>=7
-        ok[0]=False
-        ink[~ok[cc]]=0
-        count=(ink>90).sum()
         limit=9 if c in ".,'\"`:;" else 28 if i<104 else 160
-        flag='空白' if count<limit else '越界' if (ink[6:8]>90).sum()+(ink[-8:-6]>90).sum()>5 else ''
+        ink,flag=ink_grid.cell_ink(gray,limit,rim=7 if i<104 else 13)
+        if i>=104 and i not in frames and not flag:
+            flag='待核'
         results.append((c,Image.fromarray(ink),flag))
     return results
 
 def approve(tiles,selected,root=None):
-    import tempfile,uuid
+    import tempfile
+    import uuid
     if root is None:
         root=ROOT
     if not selected or [t[0] for t in tiles]!=list(CHARS)+list(WORDS):
@@ -149,13 +125,17 @@ def approve(tiles,selected,root=None):
     return folder
 
 
-def save_review(tiles,selected):
+def save_review(tiles,selected,*,include_words=False):
     """Replace only the editor's single-page import. Keep curated batches intact."""
-    import tempfile,uuid
-    if not selected or not all(0<=i<len(CHARS) and tiles[i][2]!='空白' for i in selected):
+    import tempfile
+    import uuid
+    limit=len(tiles) if include_words else len(CHARS)
+    if not selected or not all(0<=i<limit and tiles[i][2]!='空白' for i in selected):
         raise ValueError('请选择有效的单字格')
+    if not any(i<len(CHARS) for i in selected):
+        raise ValueError('专项表至少要选择一个单字格，避免只保存连写行而替换原有单字')
     reviewed=[(c,a,'' if i in selected else flag) for i,(c,a,flag) in enumerate(tiles)]
-    words={i for i in range(len(CHARS),len(tiles)) if not tiles[i][2]}
+    words=set() if include_words else {i for i in range(len(CHARS),len(tiles)) if not tiles[i][2]}
     ROOT.mkdir(parents=True,exist_ok=True)
     dest=ROOT/'sheet'
     with tempfile.TemporaryDirectory(dir=ROOT.parent) as tmp:

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 
-from handwriting.model_catalog import RELEASES, MATH, SCALE, detect
+from handwriting.model_catalog import RELEASES, EXTENSION, MATH, SCALE, detect
 
 STORE = ROOT / "shared_models"
 
@@ -26,7 +26,7 @@ def local(folder, name):
 
 def entries(folder, variant=None):
     variant = variant or detect(folder)
-    if variant != "math":
+    if variant in RELEASES:
         release = RELEASES[variant]
         manifest = release.name + "/files.json"
         raw = local(folder, manifest).read_bytes()
@@ -40,6 +40,13 @@ def entries(folder, variant=None):
         yield "layout/native-scale.json", SCALE
         for name, digest in info["files"].items():
             yield release.name + "/" + name, digest
+    elif variant not in ("math", "extension"):
+        raise ValueError("未知模型类型")
+    # Old Mini downloads contain only the base and formula models. A present
+    # extension must always pass the same checks as a standalone upgrade.
+    if variant == "extension" or (variant == "mini" and os.path.lexists(folder / "ink-extension")):
+        for name, digest in EXTENSION.items():
+            yield "ink-extension/" + name, digest
     if variant in ("mini", "math"):
         for name, digest in MATH.items():
             yield "mathwriting/" + name, digest
@@ -93,7 +100,9 @@ def install(source, folder=STORE, variant=None):
             if not os.path.lexists(target):
                 pending.append((part, target))
                 continue
-            if part.name == "mathwriting":
+            if part.name == "ink-extension":
+                check(folder, variant="extension")
+            elif part.name == "mathwriting":
                 check(folder, variant="math")
             elif part.name == "layout":
                 if hashlib.sha256(local(folder, "layout/native-scale.json").read_bytes()).hexdigest() != SCALE:
@@ -115,8 +124,8 @@ def install(source, folder=STORE, variant=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="本地安装或校验墨忆和数学公式模型，不下载或上传文件。")
     parser.add_argument("--install", type=Path, metavar="DIR", help="已获授权的 shared_models 文件夹")
-    parser.add_argument("--variant", choices=(*RELEASES, "math"),
-                        help="mini 包含公式，original 为原版 R4，math 仅处理公式。默认优先识别 Mini。")
+    parser.add_argument("--variant", choices=(*RELEASES, "math", "extension"),
+                        help="mini 包含公式和包内的字扩展，original 为标准版，math 仅处理公式，extension 仅处理字扩展。")
     args = parser.parse_args()
     variant = args.variant or detect(args.install or STORE)
     try:
@@ -124,3 +133,8 @@ if __name__ == "__main__":
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     print(f"{variant} 校验通过，共 {count} 个文件。")
+    if variant == "mini":
+        if (STORE / "ink-extension").is_dir():
+            print("本机已有 Mini 字扩展。")
+        else:
+            print("基础包不含字扩展。需要缺字推理时请用 --variant extension 单独补装。")

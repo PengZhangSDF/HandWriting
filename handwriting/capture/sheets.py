@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Print and rectify A4 personal handwriting sheets. All geometry in millimetres."""
-from pathlib import Path
 from handwriting import PROJECT_ROOT
+from pathlib import Path
 import cv2
 import numpy as np
 from handwriting import profiles
+from handwriting.assistant import ink_grid
 from PIL import Image,ImageOps
 from pencil.latin_plan import CHARS as LATIN_CHARS
 
@@ -44,19 +45,6 @@ PX=10
 
 def coords(i):
     return 24+18*(i%10), 36+24*(i//10)
-
-
-def ensure_template(path):
-    """Generate only the requested blank PDF on first use."""
-    from handwriting.capture import code_sheet
-    from handwriting.capture import latin_sheet
-    builders = {PDF: create, LATIN_PDF: lambda: create(supplement=True),
-                code_sheet.PDF: code_sheet.create, latin_sheet.PDF: latin_sheet.create}
-    if path not in builders:
-        raise ValueError('未知采集表')
-    if not path.is_file():
-        builders[path]()
-    return path
 
 
 def create(supplement=False):
@@ -140,22 +128,29 @@ def _cell_frames(page):
     return frames
 
 
+class IncompleteSheet(ValueError):
+    """Recognizable form with unreliable registration. It is not a notebook."""
+
+
 def read_sheet(im, *, include_code=False):
     gray=np.asarray(ImageOps.exif_transpose(im).convert('L'))
-    corners,ids,_=cv2.aruco.ArucoDetector(ARUCO).detectMarkers(gray)
-    marks={} if ids is None else {int(idx):pts[0] for idx,pts in zip(ids.flatten(),corners)}
+    marks=ink_grid.markers(gray,ARUCO)
     pages=[j for j in range(len(ALL_PAGES)) if sum(4*j+i in marks for i in range(4))>=3]
+    forms=[j for j in range(10) if sum(4*j+i in marks for i in range(4))>=2]
+    if len(forms)>1:
+        raise IncompleteSheet("请一次只拍一张表")
+    if forms and sum(4*forms[0]+i in marks for i in range(4))<3:
+        raise IncompleteSheet("已识别采集表，但角标不足三个，请拍全四角")
     if include_code:
         from handwriting.capture import code_sheet
         from handwriting.capture import latin_sheet
-        if sum(4*latin_sheet.ID+i in marks for i in range(4))>=3:
-            if pages or sum(4*code_sheet.ID+i in marks for i in range(4))>=3:
-                raise ValueError("请一次只拍一张表")
-            return latin_sheet.ID,latin_sheet.read(gray,marks)
-        if sum(4*code_sheet.ID+i in marks for i in range(4))>=3:
-            if pages:
-                raise ValueError("请一次只拍一张表")
-            return code_sheet.ID,code_sheet.read(im)
+        try:
+            if latin_sheet.ID in forms:
+                return latin_sheet.ID,latin_sheet.read(gray,marks)
+            if code_sheet.ID in forms:
+                return code_sheet.ID,code_sheet.read(im,marks=marks)
+        except ValueError as exc:
+            raise IncompleteSheet(str(exc)) from exc
     if len(pages)!=1:
         raise ValueError("无法识别唯一一页，请展平纸张并拍全四角标记")
     j=pages[0]
@@ -164,12 +159,20 @@ def read_sheet(im, *, include_code=False):
     dst=np.array([(x+dx,y+dy) for i,(x,y) in enumerate(MARKERS) if i in visible
                   for dx,dy in [(-6,-6),(6,-6),(6,6),(-6,6)]],np.float32)*PX
     H,_=cv2.findHomography(src,dst,0)
-    if H is None or np.linalg.norm(cv2.perspectiveTransform(src[None],H)[0]-dst,axis=1).max()>14:
-        raise ValueError("纸张弯曲或定位误差过大，请重新拍摄")
-    page=cv2.warpPerspective(gray,H,(210*PX,297*PX))
+    if H is None:
+        raise IncompleteSheet("纸张定位误差过大，请重新拍摄")
+    error=np.linalg.norm(cv2.perspectiveTransform(src[None],H)[0]-dst,axis=1).max()
+    page=cv2.warpPerspective(gray,H,(210*PX,297*PX),borderValue=255)
     frames=_cell_frames(page)
+    if len(frames)<100 or error>14:
+        curved=ink_grid.frame_grid(page,10,10,(240,436),(180,240),(152,152))
+        if len(curved)>len(frames):
+            frames=curved
     if len(visible)==3 and len(frames)!=100:
-        raise ValueError("缺少角标且未找齐 100 个字格，请拍全页面和四角标记")
+        raise IncompleteSheet("缺少角标且未找齐 100 个字格，请拍全页面和四角标记")
+    if error>14 and (error>48 or len(frames)<96):
+        raise IncompleteSheet("纸张弯曲或定位误差过大，请重新拍摄")
+    frames=ink_grid.interpolate(frames,10,10)
     tiles=[]
     corners=np.float32([[6,6],[158,6],[158,158],[6,158]])
     for i,ch in enumerate(ALL_PAGES[j]):
@@ -199,7 +202,10 @@ def read_sheet(im, *, include_code=False):
         edge=6 if i in frames else 2
         border=np.concatenate([ink[:edge].ravel(),ink[-edge:].ravel(),ink[:,:edge].ravel(),ink[:,-edge:].ravel()])
         minimum=10 if ch in ".,'\"`:;" else 30 if j>=5 else 55
-        flag='空白' if count<minimum else '越界' if count>7600 or (border>90).sum()>3 else ''
+        if count<minimum:
+            ink,flag=ink_grid.recover_faint(b,ink,minimum,13 if i in frames else 6)
+        else:
+            flag='越界' if count>7600 or (border>90).sum()>3 else ''
         tiles.append((ch,Image.fromarray(ink).resize((128,128),Image.Resampling.LANCZOS),flag))
     return j,tiles
 
@@ -220,8 +226,8 @@ def approve(page,tiles,selected,root=None):
         bundle.mkdir()
         for i in selected:
             ch,tile,flag=tiles[i]
-            if flag:
-                raise ValueError('请跳过空白或越界字')
+            if flag not in ('','越界','浅墨') or not tile.getbbox():
+                raise ValueError('请跳过空白字格')
             tile.save(bundle/f'{ord(ch):04x}-{i:02}.png')
         folder=dest/f'{page+1:02}'
         old=root/f'previous-{page+1:02}'
@@ -235,6 +241,19 @@ def approve(page,tiles,selected,root=None):
             if old.exists() and not folder.exists():
                 old.rename(folder)
             raise
+
+
+def ensure_template(path):
+    """Generate only the requested blank PDF on first use."""
+    from handwriting.capture import code_sheet
+    from handwriting.capture import latin_sheet
+    builders = {PDF: create, LATIN_PDF: lambda: create(supplement=True),
+                code_sheet.PDF: code_sheet.create, latin_sheet.PDF: latin_sheet.create}
+    if path not in builders:
+        raise ValueError('未知采集表')
+    if not path.is_file():
+        builders[path]()
+    return path
 
 
 if __name__=='__main__':

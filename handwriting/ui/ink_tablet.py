@@ -10,7 +10,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QLineEdit, QSizePolicy, QSpinBox, QWidget
 
 from handwriting.capture import ink_recorder
-from handwriting.ui.ink_widgets import button, label, layout, pixmap, row
+from handwriting.ui.ink_widgets import LocationField, button, label, layout, pixmap, row
 
 
 class TabletPanel(QFrame):
@@ -23,17 +23,17 @@ class TabletPanel(QFrame):
         self.review = None
         self.profile = None
         self.stamps = None
-        panel = layout(self, gap=5, pad=10)
-        body = row(panel, gap=8)
+        panel = layout(self, gap=7, pad=14)
+        body = row(panel, gap=12)
         connection = layout(gap=1)
         body.addLayout(connection)
         self.code = label(connection,"平板","muted")
-        self.code.setFixedSize(123,123)
+        self.code.setFixedSize(116,116)
         self.code.setAlignment(Qt.AlignCenter)
         self.review_button = button(connection,"复核整句",self.open_review,style="link")
         self.review_button.setToolTip("在本机核对整句中的字与字之间的分界，复核完成后可用于训练。")
         self.review_button.hide()
-        details = layout(gap=3)
+        details = layout(gap=5)
         body.addLayout(details,1)
         title = row(details,gap=9)
         label(title,"平板录入","heading",stretch=1)
@@ -42,11 +42,11 @@ class TabletPanel(QFrame):
         self.counts = label(details,"","small",True)
         self.hint = label(details,"","small",True)
         address = row(details,gap=4)
-        self.address = QLineEdit()
-        self.address.setReadOnly(True)
+        self.address = LocationField(Qt.ElideRight)
+        self.address.setAccessibleName("平板录入地址")
         self.address.setStyleSheet("font-size:12px;padding:5px 7px;")
         address.addWidget(self.address,1)
-        self.copy = button(address,"复制",self.copy_address,style="link")
+        self.copy = button(address,"复制",self.copy_address,"copy","link")
         self.tunnel = QWidget()
         panel.addWidget(self.tunnel)
         settings = layout(self.tunnel,h=True,gap=4)
@@ -73,7 +73,8 @@ class TabletPanel(QFrame):
         controls = row(details,gap=5)
         self.network = QComboBox()
         self.network.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
-        self.network.setStyleSheet("font-size:12px;padding:4px 7px;")
+        self.network.setAccessibleName("平板连接方式")
+        self.network.setStyleSheet("font-size:12px;padding:5px 24px 5px 7px;")
         self.network.activated.connect(self.connect_address)
         controls.addWidget(self.network,1)
         button(controls,"刷新",self.refresh_network,"refresh","link")
@@ -135,11 +136,10 @@ class TabletPanel(QFrame):
         elif mode == ink_recorder.LOCAL:
             self.hint.setText("仅限本机打开。其他设备请选择局域网或 HTTPS 穿透。")
         else:
-            self.hint.setText("平板连同一可信 Wi-Fi 后扫码，先用压感笔试写。")
+            self.hint.setText("平板连接同一可信 Wi-Fi 后扫码录入。")
             self.hint.setToolTip("局域网 HTTP 未加密。刷新、停止或切换档案后旧地址失效。")
         self.address.setText(url)
         self.address.setCursorPosition(0)
-        self.address.setToolTip(url)
         self.copy.setEnabled(True)
         self.copy.setText("复制")
         self.toggle.setText("停止")
@@ -192,7 +192,6 @@ class TabletPanel(QFrame):
             self.session = None
         self.code.setText("平板")
         self.address.clear()
-        self.address.setToolTip("")
         self.copy.setEnabled(False)
         self.toggle.setText("启动")
         self.hint.setToolTip("")

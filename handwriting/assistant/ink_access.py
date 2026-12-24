@@ -131,6 +131,17 @@ class Access:
         self._check(path, '读取文件')
         return path
 
+    def r4_pair(self, mode):
+        """Only the named edition and its validated, fixed profile locations."""
+        from handwriting.render import ink_release
+        path = ink_release.reference_path(self.profile, mode)
+        pair = path, path.with_suffix('.json')
+        for item in pair:
+            if item.parent not in (self.models,self.models/ink_release.MINI_FOLDER) or item.resolve()!=item:
+                raise AccessDenied('个人笔迹位置发生重定向，请检查当前档案的模型目录')
+            self._check(item,'读取文件')
+        return pair
+
     def prepare_output(self):
         if self.work == Path(self.work.anchor) or self.work.is_relative_to(self.private):
             raise AccessDenied('工作目录无效，请在 AI 设置中重新选择')

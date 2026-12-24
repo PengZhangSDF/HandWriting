@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Regression checks for training selection, per-mode updates and tablet sessions."""
-from hashlib import sha256
 from http.client import HTTPConnection
 import json
 import os
@@ -54,7 +53,7 @@ class StudioTrainingTests(unittest.TestCase):
         import numpy as np
         from handwriting.render import ink_r4_refs
         mode="inkr4-ipad"
-        target=self.p.models/(mode+".npz")
+        target=ink_release.reference_path(self.p, mode, writing=True)
         def install(x):
             refs={c:np.float32([[0,0,1,.1],[x,2,-1,.2]]) for c in "山水日月人天"}
             ink_r4_refs.save(stage,mode,refs,"测试")
@@ -259,10 +258,11 @@ class StudioTrainingTests(unittest.TestCase):
         app=studio.QApplication.instance() or studio.QApplication([])
         self.enterContext(patch.object(ink_ai,"SETTINGS",self.root/"settings.json"))
         self.enterContext(patch.object(ink_recorder,"addresses",return_value=[("127.0.0.1","测试")]))
+        self.enterContext(patch.object(ink_release, "check_variant"))
         win=studio.Studio()
         self.addCleanup(win.close)
         self.assertEqual(win.selected_models(),("inkr4-ipad","英数"))
-        self.assertEqual(win.model_checks["inkr4-ipad"].text(), "纸上 · 墨忆 R4（动态）")
+        self.assertEqual(win.model_checks["inkr4-ipad"].text(), f"{ink_release.DISPLAY} · 动态")
         self.assertIn("Ink Memory", win.model_checks["inkr4-ipad"].accessibleName())
         with patch.object(win.tablet, "open_devices") as devices:
             win.guide.anchorClicked.emit(studio.QUrl("pencil/devices.html"))

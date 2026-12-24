@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Compact handwritten lines. Coordinates are expressed in pen ems of 96 pixels."""
-import math,random
+import math
 from PIL import Image,ImageOps
 import cv2
 import numpy as np
 from handwriting.render import neural as n
 from handwriting.render import ink_lines
-
 
 SUB='₀₁₂₃₄₅₆₇₈₉'
 SUP='⁰¹²³⁴⁵⁶⁷⁸⁹ᵐ'
@@ -38,12 +37,18 @@ def glyphs(text,masks,rng,spacing,jitter,style,char_styles,index_offset):
             pen+=rng.uniform(27,33)*spacing*char_style.get('space',1.)
             continue
         a=next(masks)
-        cn=n.han(c)
+        cn=n.han(c) or c in (style or {}).get('extended',())
+        optical=(style or {}).get('small_symbols',False)
+        if optical and c=='、':
+            # The alphabet stores a comma. A Chinese enumeration mark descends
+            # to the right, and its tip sits above the typographic baseline.
+            from handwriting.training.latin_model import enumeration_mark
+            a=enumeration_mark(a)
         k=1.21 if cn else 1.53
         if c in SUB+SUP:
             k=1.01
         if c=='、':
-            k=1.19
+            k=1.34 if optical else 1.19
         k*=size*rng.uniform(.932,1.055)
         k*=char_style.get('size',1.)
         ws=(style or {}).get('latin_words') if style else None
@@ -80,6 +85,10 @@ def glyphs(text,masks,rng,spacing,jitter,style,char_styles,index_offset):
         t=rng.uniform(-.069,.069)*jitter
         lean=math.tan(math.radians(char_style.get('tilt',0)))
         m=np.array([[k*rng.uniform(.9,1.025),k*(slant-t+rng.uniform(-.048,.048)+lean)],[t*k,k]])
+        if optical and c in '1₁¹':
+            # The writer's own lean and the paper projection remain. Random
+            # shear on a single stem can otherwise turn it into a slash.
+            m[0,1]=k*lean+.18*(m[0,1]-k*lean)
         if native:
             # Preserve width-to-height and natural slant in the source.
             m=np.array([[k,k*lean],[0.,k]])
@@ -144,7 +153,7 @@ def glyphs(text,masks,rng,spacing,jitter,style,char_styles,index_offset):
                 gain=float(np.clip(1.82-np.median(dist[ridge])/k,0.,.64))
                 if gain:
                     b=cv2.addWeighted(b,1-gain,cv2.dilate(b,np.ones((3,3),np.uint8)),gain,0)
-        elif not cn and c not in '.,;:':
+        elif not cn and c not in '.,;:' and not (optical and c=='、'):
             b=cv2.addWeighted(b,.36,cv2.erode(b,np.ones((3,3),np.uint8)),.64,0)
         # Align the measured ink centre, not the centre of the source tile.
         top=round(136-43+placement.center-h/2) if placement else y-int(pad_y)
@@ -226,14 +235,14 @@ def row(text,masks,rng,spacing=1.,jitter=1.,style=None,char_styles=None,index_of
     return raster_row(list(glyphs(text,masks,rng,spacing,jitter,style,char_styles,index_offset)),style,text)
 
 
-def line_ranges(text,positions,width):
+def line_ranges(text,positions,width,extended=()):
     """Yield slices of non-space glyphs. Keep a word intact even on a narrow page."""
     start=word_start=0
     left=None
     previous=-1
     for j,(i,x,right) in enumerate(positions):
-        if j and (i>previous+1 or text[i]=='$' or n.han(text[i]) or
-                  (n.han(text[previous]) and text[i] not in '，。；：、！？）,.;:!?)')):
+        if j and (i>previous+1 or text[i]=='$' or n.han(text[i]) or text[i] in extended or
+                  ((n.han(text[previous]) or text[previous] in extended) and text[i] not in '，。；：、！？）,.;:!?)')):
             word_start,word_x=j,x
         if left is None:
             left=x
@@ -253,7 +262,7 @@ def wrapped_rows(lines,masks,rng,spacing,jitter,style,char_styles,width):
         else:
             cells=list(glyphs(line,masks,rng,spacing,jitter,style,char_styles,offset))
             positions=((i,x,x+a.shape[1]) for i,x,y,a in cells)
-            for start,end in line_ranges(line,positions,width):
+            for start,end in line_ranges(line,positions,width,(style or {}).get('extended',())):
                 yield raster_row(cells[start:end],style,line)
             if not cells:
                 yield None,0
@@ -315,6 +324,7 @@ def combine_rows(rows):
 def page_masks(rows,height):
     """Start a new page before a complete sloping line crosses the bottom."""
     page=[]
+    top=bottom=0
     for a,y in rows:
         if page and max(bottom,y+a.shape[0])-min(top,y)>height:
             yield combine_rows(page)

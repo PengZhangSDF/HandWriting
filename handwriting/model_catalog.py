@@ -22,6 +22,11 @@ MINI = Release(
 )
 RELEASES = {"original": ORIGINAL, "mini": MINI}
 SCALE = "f06e6f18a99ea9e54ef2486815ae3094e6c98ee06c4ef1c25ed66207462690b3"
+EXTENSION = {
+    "model.json": "934ee25bdc6518f8c40b78f1f913e755bf5a5cb297e3095b5ebd433d6ad0b108",
+    "weights.pt": "d605c7f7ac9f5a9b01dd78b3fec0d7a0bd2553cd56667d1a2c0856c1d17bd264",
+    "NOTICE.md": "f2cfb7de02af33a400773020e05840a42d79672af6af19a1884b4af31ef49973"
+}
 MATH = {
     "layout.json": "7187d994b389aefe668095b65e6d20a0e6bd961132d0ac82a93fc7df4208ae7a",
     "NOTICE.md": "a351aba6f9aa615f2d8b4b306425fe258f7ddcb8a6601484ab5fe993132f6a7e",

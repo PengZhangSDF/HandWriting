@@ -137,7 +137,7 @@ class LineModel:
         right = _shrink(self.before.get(pair[1]), self.gap, 3)
         return _shrink(self.pairs.get(pair), (left+right)/2, 2)
 
-    def plan(self, text, rng, jitter, extents):
+    def plan(self, text, rng, jitter, extents, extended=()):
         """Sample consecutive residuals together so size, gap and height co-vary."""
         # Clone the stream to preserve unrelated Latin, punctuation and page jitter.
         from handwriting.render import neural
@@ -146,8 +146,8 @@ class LineModel:
         result = {}
         remaining = 0
         for i, c in enumerate(text):
-            following = i+1 < len(text) and neural.han(text[i+1])
-            if not neural.han(c) or not (following or i-1 in result):
+            following = i+1 < len(text) and (neural.han(text[i+1]) or text[i+1] in extended)
+            if not (neural.han(c) or c in extended) or not (following or i-1 in result):
                 remaining = 0
                 continue
             if not remaining:
@@ -195,7 +195,8 @@ def placements(text, rng, jitter, style):
         return {}
     if model.owner != (profiles.current.id, profiles.current.root):
         raise ValueError("行笔迹与当前档案不一致，请重新生成")
-    return model.plan(text, rng, jitter, (style or {}).get("native_extent", {}))
+    return model.plan(text, rng, jitter, (style or {}).get("native_extent", {}),
+                      (style or {}).get("extended", ()))
 
 
 def handwriting(text, seed=42, **options):

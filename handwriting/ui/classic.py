@@ -78,7 +78,7 @@ def _clear_ink(profile):
     weighted.cache_clear()
 
 
-def layer(text, font=DEFAULT, size=72, angle=0, weight=0, color="#18365c", seed=42):
+def layer(text, font=DEFAULT, size=72, angle=0, weight=0, color="#000000", seed=42):
     if not (1 <= size <= 4096 and -3 <= weight <= 12 and math.isfinite(angle)):
         raise ValueError("字号 1–4096，粗细 -3 至 12，角度可任意输入")
     mask = weighted(text, font, seed, weight)
@@ -105,12 +105,13 @@ def compose(base, ink, x, y):
 class Editor(tk.Tk):
     def __init__(self):
         super().__init__()
+        ink_modes.restore()
         self.title("纸上 · 手写标注")
         self.geometry("1080x700")
         self.minsize(760, 670)
         self.base = Image.new("RGBA", (1200, 800), "#fffdf6")
         self.x, self.y = 600, 400
-        self.font, self.color, self.seed = DEFAULT, "#18365c", 42
+        self.font, self.color, self.seed = DEFAULT, "#000000", 42
         self.history = []
         self.pending = None
         self.source = None
@@ -185,6 +186,7 @@ class Editor(tk.Tk):
         return '普通字体'
 
     def refresh_profiles(self):
+        ink_modes.restore()
         names = profiles.registry.read()['names']
         self.profile_ids = list(names)
         self.profile_box.configure(values=list(names.values()))
@@ -197,17 +199,20 @@ class Editor(tk.Tk):
         if source and '汉字' not in trained:
             trained.insert(0,'汉字')
         self.profile_hint.config(text='、'.join(trained)+'已训练' if trained else '待训练 · 请导入表格')
-        self.ink_choices = ink_modes.choices()
+        self.ink_choices = {(variant,key):name for variant,error in ink_modes.available().items()
+                            if not error for key,name in ink_modes.choices(variant=variant).items()}
         self.ink_source.configure(values=tuple(model_label(name) for name in self.ink_choices.values()))
-        if source is None:
+        if source is None and not self.ink_choices:
             self.ink_source.pack_forget()
         else:
             self.ink_source.pack(side="left", padx=6, before=self.profile_hint)
-            self.ink_source.set(model_label(self.ink_choices.get(source, "缺少个人参考，请重新训练")))
+            self.ink_source.set(model_label(self.ink_choices.get((ink_release.VARIANT,source), "缺少模型或个人参考，请重新选择")))
 
     def select_ink(self, event=None):
         try:
-            ink_modes.select(tuple(self.ink_choices)[self.ink_source.current()])
+            variant,mode=tuple(self.ink_choices)[self.ink_source.current()]
+            ink_modes.select(mode,variant=variant)
+            ink_modes.restore()
             _clear_ink(profiles.current)
             self.mode.set("模型生成")
             self.schedule()
@@ -228,6 +233,7 @@ class Editor(tk.Tk):
     def change_profile(self, action):
         try:
             profiles.activate(action())
+            ink_modes.restore()
             # Keep the open document and committed layers. Re-render only editable text.
             self.mode.set(self.default_mode())
             self.schedule()

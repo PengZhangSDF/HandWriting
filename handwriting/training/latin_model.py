@@ -185,6 +185,183 @@ def predict(chars, rng):
     return net(ids).sigmoid()[:, 0].mul(255).round().byte().cpu().numpy()
 
 
+def _dot_and_stem(ink):
+    _,_,stats,centers=cv2.connectedComponentsWithStats(ink)
+    parts=sorted(((v,p) for v,p in zip(stats[1:],centers[1:]) if v[4]>2),key=lambda t:t[0][1])
+    if len(parts)==2 and sum(parts[0][0][[1,3]])<parts[1][0][1]:
+        return parts
+
+
+def _small_score(c, tile):
+    """Prefer open space inside loops and visible crossbars at small print sizes."""
+    x,y,w,h=cv2.boundingRect(np.uint8(tile>72))
+    if not h:
+        return -1.
+    ratio=w/h
+    if c=='1':
+        return -4*max(0.,ratio-.25)
+    ink=np.uint8(tile[y:y+h,x:x+w]>75)
+    if c=='*':
+        # A large central counter looks like a second horizontal bar (≠).
+        _,_,stats,_=cv2.connectedComponentsWithStats(1-np.pad(ink,1))
+        return min(ratio,1.)-3*sum(stats[2:,4])/h**2
+    if c=='=':
+        # Prefer two similarly long, overlapping bars, even if the pen leans.
+        split=round(h/2)
+        if split==0:
+            return 0.
+        top,bottom=ink[:split].any(axis=0),ink[split:].any(axis=0)
+        return min(ratio,1.)*np.count_nonzero(top&bottom)/w
+    if c in 'ij':
+        pair=_dot_and_stem(ink)
+        if not pair:
+            return -1.
+        (dot,p),(stem,q)=pair
+        return (2.6*stem[3]/h+min(.25,dot[4]/stem[4])-.4*abs(p[0]-q[0])/h
+                -1.1*max(0.,dot[3]/h-.17))
+    if c=='f' and h>=6:
+        return ink[int(h*.18):int(h*.72)].sum(1).max()/h
+    if c=='+':
+        ys,xs=np.nonzero(ink)
+        # A high, upturned bar can resemble the two upper arms of a star.
+        sides=ys[(xs<.24*w)|(xs>.74*w)]
+        offset=abs(.48-float(np.mean(sides))/h) if len(sides) else .5
+        return min(ratio,1.)-max(ratio-1.05,0.)-offset
+    if c=='k':
+        return min(ratio,.49)-.25*(cv2.connectedComponents(ink)[0]>2)
+    if c=='x':
+        return min(ratio,.93)
+    if c=='r':
+        return -abs(ratio-.49)
+    if c in '0689Ooae':
+        # The padded outside and black foreground are not holes.
+        _,_,stats,_=cv2.connectedComponentsWithStats(1-np.pad(ink,1))
+        if c=='e':
+            # An open lower arc and a small upper loop distinguish e from o.
+            return min(.9,ratio)+max((min(.17,row[4]/h**2)*6 for row in stats[2:]
+                                     if row[1]+row[3]<.65*h),default=0.)
+        if c=='a':
+            if len(stats)<3:
+                return 0.
+            u,v,a,_,area=max(stats[2:],key=lambda z:z[4])
+            tail=ink[round(.64*h):,round(.83*w):].any()
+            return 2*(w-(u+a-1))/h+min(.15,area/h**2)+.7*max(0.,v/h-.13)+.23*tail
+        holes=sum(min(1.,v/max(1.,h*h*.030)) for v in stats[2:,-1])
+        return min(.86,ratio)+.75*min(2 if c=='8' else 1,holes)
+    bottom=ink[round(.58*h):]
+    reach=float(bottom.any(axis=0).mean()) if c in '235' and bottom.size else 0.
+    return min(1.,ratio/.70)+.75*reach
+
+
+def enumeration_mark(tile):
+    """Turn the writer's comma stroke down and right for the Chinese list separator."""
+    ys,xs=np.nonzero(tile>72)
+    if len(ys)<5 or np.ptp(ys)<4:
+        return tile
+    dy=ys-ys.mean()
+    slope=float(dy@(xs-xs.mean())/(dy@dy))
+    direction=-1. if slope<0 else 1.
+    shear=float(np.clip(.73-abs(slope),-.35,.65))
+    origin=xs.mean()*(1.-direction)-shear*ys.mean()
+    transform=np.float32([[direction,shear,origin],[0,1,74-ys.max()]])
+    return cv2.warpAffine(tile,transform,tile.shape[::-1],flags=cv2.INTER_CUBIC)
+
+
+def _small_digit(c,tile,*,numeric=True):
+    """Allow contracted strokes more room without drawing a new stroke."""
+    if c not in '023456789':
+        return tile
+    x,y,w,h=cv2.boundingRect(np.uint8(tile>72))
+    if h<10 or w<2:
+        return tile
+    if w<.49*h:
+        k=min(1.26,.49*h/w)
+        center=x+(w-1)*.5
+        tile=cv2.warpAffine(tile,np.float32([[k,0,center*(1-k)],[0,1,0]]),
+                            tile.shape[::-1],flags=cv2.INTER_CUBIC)
+    if numeric and c=='9' and w<.52*h:
+        # Give the short upper turn more vertical space. Keep both endpoints
+        # and the overall baseline fixed, including in subscripts.
+        yy,xx=np.indices(tile.shape,dtype=np.float32)
+        t=np.clip((yy-y)/h,0.,1.)
+        tile=cv2.remap(tile,xx,yy-.34*h*t*(1-t),cv2.INTER_CUBIC)
+    return tile
+
+
+def _small_letter(c,tile):
+    """Adjust crowded small marks by remapping this writer's existing ink."""
+    if c not in 'if+':
+        return tile
+    x,y,w,h=cv2.boundingRect(np.uint8(tile>72))
+    if h<12 or w<2:
+        return tile
+    ink=np.uint8(tile[y:y+h,x:x+w]>75)
+    yy,xx=np.indices(tile.shape,dtype=np.float32)
+    if c=='i':
+        # A large dot-to-stem gap makes the lower part look like a comma.
+        pair=_dot_and_stem(ink)
+        if not pair:
+            return tile
+        (dot,_),(stem,_)=pair
+        a,b=dot[1]+dot[3],stem[1]
+        if b-a<=.24*h or stem[3]<.26*h:
+            return tile
+        dest=[0,round(.18*h),round(.38*h),h]
+        inside=(yy>=y)&(yy<y+h)
+        yy[inside]=y+np.interp(yy[inside]-y,dest,[0,a,b,h])
+    elif c=='f':
+        # Keep the crossbar and baseline fixed. Open the upper turn a little
+        # only if the original tip would be indistinguishable from a t.
+        top=np.nonzero(ink[:max(2,round(h*.10))])[1]
+        neck=np.nonzero(ink[round(h*.21):round(h*.32)])[1]
+        room=tile.shape[1]-x-w-2
+        if not len(top) or not len(neck) or room<=0:
+            return tile
+        lift=min(room,.145*h,max(0.,.18*h-(np.median(top)-np.median(neck))))
+        xx-=float(lift)*np.clip(1.-(yy-y)/(.25*h),0.,1.)**2
+    else:
+        # Recenter the crossbar of a high or skewed + without moving its ends
+        # off the page or replacing it with a typeset symbol.
+        ys,xs=np.nonzero(ink)
+        left,right=ys[xs<.24*w],ys[xs>.74*w]
+        if w<.65*h or not len(left) or not len(right):
+            return tile
+        a,b=map(float,(np.median(left),np.median(right)))
+        slope=float(np.clip((b-a)/(.72*w),-.45,.45))
+        line=.5*(a+b)+slope*(xx-x-.5*w)
+        rel=np.clip((yy-y)/h,0.,1.)
+        yy+=2*np.minimum(rel,1.-rel)*np.clip(line-.48*h,-.27*h,.24*h)
+    return cv2.remap(tile,xx,yy,cv2.INTER_CUBIC)
+
+
+@torch.inference_mode()
+def predict_small(chars,rng):
+    """Readability pass for short answers. Use only this profile's trained variants."""
+    net,variants=load(CHECKPOINT.stat().st_mtime_ns)
+    selected=[rng.choice(variants[c]) for c in chars]
+    alternatives={c:variants[c][:16] for c in dict.fromkeys(chars) if c in '0123456789+*×=Ooaeifjxkr'}
+    ids=list(dict.fromkeys(selected+[i for group in alternatives.values() for i in group]))
+    images={}
+    for start in range(0,len(ids),32):
+        group=ids[start:start+32]
+        batch=torch.tensor(group,device=net.codes.weight.device)
+        images.update(zip(group,net(batch).sigmoid()[:,0].mul(255).round().byte().cpu().numpy()))
+    picks={}
+    for c,group in alternatives.items():
+        scores={i:_small_score(c,images[i]) for i in group}
+        floor=max(scores.values())-.045
+        picks[c]=[i for i,score in scores.items() if score>=floor]
+    # Keep the relative height of an algebraic variable and its neighbors.
+    numeric=all(c in '0123456789,.;' for c in chars)
+    output=[]
+    for c,i in zip(chars,selected):
+        if c in picks and i not in picks[c]:
+            i=rng.choice(picks[c])
+        tile=_small_digit(c,images[i],numeric=numeric)
+        output.append(_small_letter(c,tile))
+    return np.stack(output)
+
+
 def preview(labels, targets, pred):
     # Printed labels are for visual inspection only, after training.
     out = Image.new('RGB', (1440, 1100), 'white')

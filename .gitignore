@@ -111,3 +111,5 @@ IM-S1-R4-Compact/
 *.r4paths
 *.r4lib
 /R4-Mini及数学公式模型/
+
+!/assets/ink-hills.jpg

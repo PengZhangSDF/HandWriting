@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Use the installed R4 renderer for all studio, classic and mixed-text calls."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+import logging
+import os
 import random
+import unicodedata
 import cv2
 import numpy as np
 
@@ -8,6 +13,29 @@ from handwriting import profiles
 from handwriting.render import ink_modes
 from handwriting.render import ink_release
 from handwriting.render import ink_preload
+
+_preview = ContextVar('mini_preview_sources',default=None)
+
+
+@contextmanager
+def preview_sources():
+    """Collect actual misses across this preview's pages and inline formulas only."""
+    record = {}
+    token = _preview.set(record)
+    try:
+        yield record
+    finally:
+        _preview.reset(token)
+
+
+def source_note(record):
+    notes = []
+    for generated,kind in ((True,'缺字推理'),(False,'字体回退')):
+        chars = [c for c,used in record.items() if used==generated]
+        if chars:
+            shown = '、'.join(chars[:8])+('…' if len(chars)>8 else '')
+            notes.append(f'{kind} {len(chars)} 种（{shown}）')
+    return ' · '.join(notes)
 
 
 class PrintMask:
@@ -43,7 +71,41 @@ def layout():
     return dict(native_extent={}, pencil=True, r4_black=True)
 
 
-def inputs(text, seed, mode=None):
+def _extra_han(c):
+    return c=='〇' or (ord(c)>=0xf900 and unicodedata.name(c,'').startswith(
+        ('CJK UNIFIED IDEOGRAPH-', 'CJK COMPATIBILITY IDEOGRAPH-')))
+
+
+def _extension_enabled(variant):
+    return variant=='mini' and os.environ.get('INK_R4_EXTENSION')!='0'
+
+
+def has_han_pair(text):
+    """Check whether author spacing can apply, without loading any glyph weights."""
+    extend = _extension_enabled(ink_release.VARIANT)
+    previous = False
+    for c in text:
+        current = '\u3400'<=c<='\u9fff' or (extend and _extra_han(c))
+        if previous and current:
+            return True
+        previous = current
+    return False
+
+
+def _extend(path, mode, missing, stamp):
+    try:
+        from handwriting.ink_extension import runtime
+    except (ImportError,OSError) as exc:
+        logging.getLogger(__name__).warning('未安装字扩展，保留原来的缺字处理。%s', exc)
+        return {}
+    try:
+        return runtime.images(path, mode, missing, stamp)
+    except runtime.Unavailable as exc:
+        logging.getLogger(__name__).warning('字扩展不可用，保留原来的缺字处理。%s', exc)
+        return {}
+
+
+def inputs(text, seed, mode=None, *, small_symbols=False):
     if not text.strip() or len(text) > 10000:
         raise ValueError('每段请输入 1 至 10,000 个字符')
     from handwriting.render import hand_layout
@@ -62,18 +124,50 @@ def inputs(text, seed, mode=None):
     if symbols and not latin_model.CHECKPOINT.is_file():
         raise ValueError('当前档案缺少英文、数字与符号模型，请先训练英文静态')
     rng = random.Random(seed)
+    predict = latin_model.predict_small if small_symbols else latin_model.predict
     letters = iter([tile for i in range(0,len(symbols),32)
-                    for tile in latin_model.predict(symbols[i:i+32],rng)])
-    chars = list(dict.fromkeys(c for c in labels if neural.han(c)))
+                    for tile in predict(symbols[i:i+32],rng)])
+    variant = ink_release.VARIANT
+    extend = _extension_enabled(variant)
+    chars = list(dict.fromkeys(c for c in labels if neural.han(c) or (extend and _extra_han(c))))
     generated = {}
+    extra = {}
+    missing = []
     if chars:
-        masks = ink_preload.images(path, mode, chars)
+        if extend:
+            from handwriting.render import ink_r4_refs
+            alphabet = ink_r4_refs.alphabet()
+            missing = [c for c in chars if c not in alphabet and not '\u4dc0'<=c<='\u4dff']
+        if missing:
+            stamp = ink_r4_refs.stamp(path)
+            known = [c for c in chars if c in alphabet]
+            if known:
+                masks = ink_preload.images(path, mode, known)
+            else:
+                # Preserve Mini's active-package check without warming the renderer.
+                ink_release.manifest()
+                ink_r4_refs.load(path,mode,stamp)
+                masks = {}
+            extra = _extend(path, mode, missing, stamp)
+            if ink_r4_refs.stamp(path)!=stamp:
+                raise ValueError('生成期间个人参考发生变化，请重新预览')
+            masks = {**masks, **{c:extra[c] for c in missing if c in extra}}
+        else:
+            masks = ink_preload.images(path, mode, chars)
         generated = {c:Tile(a) for c,a in masks.items()}
-    if profiles.current != profile:
-        raise ValueError('生成期间已切换档案，请重新生成')
+    if profiles.current != profile or variant != ink_release.VARIANT:
+        raise ValueError('生成期间已切换档案或模型，请重新生成')
     tiles = [next(letters) if c in latin_model.CHARS else
              generated[c].copy() if c in generated else neural.glyph(c) for c in labels]
-    return iter(tiles), layout() if chars else None
+    style=layout() if chars else {}
+    if extra:
+        style['extended'] = tuple(extra)
+    record = _preview.get()
+    if record is not None and missing:
+        record.update((c,c in extra) for c in missing)
+    if small_symbols:
+        style['small_symbols']=True
+    return iter(tiles), style or None
 
 
 def generate(text, seed, *, mode=None, tiles_only=False):

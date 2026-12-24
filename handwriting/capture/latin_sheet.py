@@ -87,6 +87,7 @@ def create():
 
 
 def read(gray, marks):
+    from handwriting.assistant import ink_grid
     src, dst = [], []
     for i, (x, y) in enumerate(sheets.MARKERS):
         if ID*4+i in marks:
@@ -94,13 +95,21 @@ def read(gray, marks):
             dst.extend([(x+dx, y+dy) for dx, dy in [(-6,-6),(6,-6),(6,6),(-6,6)]])
     src, dst = np.float32(src), np.float32(dst)*10
     mat, _ = cv2.findHomography(src, dst, 0)
-    if mat is None or np.linalg.norm(cv2.perspectiveTransform(src[None], mat)[0]-dst, axis=1).max() > 14:
+    if mat is None:
         raise ValueError('纸面弯曲或定位误差过大，请展平重拍')
     page = cv2.warpPerspective(gray, mat, (2100,2970), borderValue=255)
+    frames = ink_grid.frame_grid(page,16,3,(430,397.5),(620,148),(580,95))
+    if len(frames)<44 and np.linalg.norm(cv2.perspectiveTransform(src[None], mat)[0]-dst, axis=1).max()>14:
+        raise ValueError('纸面弯曲或定位误差过大，请展平重拍')
+    frames = ink_grid.interpolate(frames,16,3)
     tiles = []
     for i, (_, text) in enumerate(LINES):
         x, y, w, h = [round(v*10) for v in box(i)]
-        a = page[y:y+h, x:x+w]
+        if i in frames:
+            dest = np.float32([[0,0],[w,0],[w,h],[0,h]])
+            a = cv2.warpPerspective(page,cv2.getPerspectiveTransform(frames[i],dest),(w,h))
+        else:
+            a = page[y:y+h, x:x+w]
         diff = cv2.GaussianBlur(a, (0,0), 9).astype('float32') - a
         ink = np.clip((diff-29)*4.8, 0, 255).astype('uint8')
         ink[:6] = ink[-6:] = ink[:,:6] = ink[:,-6:] = 0
@@ -110,7 +119,10 @@ def read(gray, marks):
         ink[~keep[cc]] = 0
         black = ink > 90
         edge = black.sum() - black[9:-9,9:-9].sum()
-        flag = '空白' if black.sum() < 45 else '越界' if edge > 8 else ''
+        if black.sum()<45:
+            ink,flag = ink_grid.recover_faint(a,ink,45,9)
+        else:
+            flag = '越界' if edge > 8 else ''
         tiles.append((text, Image.fromarray(ink), flag))
     return tiles
 

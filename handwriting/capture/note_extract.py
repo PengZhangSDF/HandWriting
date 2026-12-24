@@ -271,6 +271,14 @@ class Glyph:
     reason: str=''
     verified: bool=False
     retried: bool=False
+    # Local, unscaled pixels with the neighbouring seam already masked.
+    # Older pending files and legacy extractors only have a normalized tile.
+    ink: Image.Image | None=None
+    origin: int=0
+    # Review hints are local to the photographed row and never training labels.
+    alternatives: str=''
+    merge_hint: str=''
+    split_hint: str=''
 
     @property
     def score(self):

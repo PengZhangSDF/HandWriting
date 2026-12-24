@@ -13,14 +13,14 @@ from handwriting.render import ink_release
 MAX_BYTES = 96 * 1024 * 1024
 
 
-@lru_cache(1)
-def alphabet():
+@lru_cache(3)
+def alphabet(variant=None):
     name = 'models/atlas/model.json'
-    path = ink_release.STORE / name
+    path = ink_release.store_for(variant) / name
     if not ink_release.local_file(path):
         raise ValueError('找不到 R4 字表')
     data = path.read_bytes()
-    if sha256(data).hexdigest() != ink_release.manifest()[name]:
+    if sha256(data).hexdigest() != ink_release.manifest(variant)[name]:
         raise ValueError('R4 字表校验未通过')
     return frozenset(json.loads(data)['records'])
 
@@ -46,14 +46,15 @@ def trajectory(strokes, *, recorded_release=False):
     return np.vstack(parts)
 
 
-def validate(mode, refs):
+def validate(mode, refs, *, variant=None):
     if mode not in ink_release.OFFICIAL:
         raise ValueError('未知的墨忆输入类型')
-    if not 4 <= len(refs) <= len(alphabet()):
+    letters = alphabet(variant)
+    if not 4 <= len(refs) <= len(letters):
         raise ValueError(f'墨忆 R4 至少需要 4 个不同的有效汉字，目前有 {len(refs)} 个')
     total = 0
     for c, a in refs.items():
-        if c not in alphabet():
+        if c not in letters:
             raise ValueError('R4 未收录参考字 ' + c)
         total += a.nbytes
         if mode == 'inkr4-photo':
@@ -91,19 +92,19 @@ def stamp(path):
 
 
 @lru_cache(2)
-def load(path, mode, revision):
+def load(path, mode, revision, *, variant=None):
     meta_file = path.with_suffix('.json')
     if (not ink_release.local_file(path) or not ink_release.local_file(meta_file)
             or path.stem != mode or path.suffix != '.npz' or path.stat().st_size > MAX_BYTES):
         raise ValueError('个人参考路径不合法')
     meta = json.loads(meta_file.read_bytes())
     data = path.read_bytes()
-    if (meta.get('schema') != ink_release.PERSONAL or meta.get('release') != ink_release.VERSION
+    if (not isinstance(meta,dict) or meta.get('schema') != ink_release.PERSONAL or meta.get('release') != ink_release.VERSION
             or meta.get('mode') != mode or meta.get('sha256') != sha256(data).hexdigest()):
         raise ValueError('墨忆 R4 个人参考校验失败，请恢复配套的 NPZ 和 JSON')
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
-        if (not 4 <= len(entries) <= len(alphabet()) or sum(e.file_size for e in entries) > MAX_BYTES
+        if (not 4 <= len(entries) <= len(alphabet(variant)) or sum(e.file_size for e in entries) > MAX_BYTES
                 or len(entries) != meta.get('samples')
                 or any(len(e.filename) != 5 or not e.filename.endswith('.npy') for e in entries)):
             raise ValueError('个人参考包的内容或数量不符')
@@ -111,7 +112,7 @@ def load(path, mode, revision):
         refs = {c:z[c] for c in z.files}
     if len(refs) != meta['samples'] or stamp(path) != revision:
         raise ValueError('读取期间个人参考已变化，请重试')
-    validate(mode, refs)
+    validate(mode, refs, variant=variant)
     return meta['sha256'], refs
 
 

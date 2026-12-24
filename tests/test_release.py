@@ -125,3 +125,45 @@ class ReleaseTests(unittest.TestCase):
                     model_pack.install(source, dest)
                 self.assertFalse(dest.exists())
                 self.assertEqual(list(source.parent.iterdir()), [source])
+
+    def add_extension(self, source):
+        folder = source / "ink-extension"
+        folder.mkdir()
+        expected = {}
+        for name in ("model.json", "weights.pt", "NOTICE.md"):
+            data = name.encode()
+            (folder / name).write_bytes(data)
+            expected[name] = sha256(data).hexdigest()
+        self.enterContext(patch.object(model_pack, "EXTENSION", expected))
+        (folder / "private.npz").touch()
+        return folder
+
+    def test_mini_extension_is_optional_and_upgradable(self):
+        source, weight, dest = self.pack("mini")
+        self.assertEqual(model_pack.install(source, dest, "mini"), 5)
+        self.assertEqual(model_pack.check(dest, variant="mini"), 5)
+        folder = self.add_extension(source)
+        self.assertEqual(model_pack.install(source, dest, "extension"), 3)
+        self.assertEqual(model_pack.check(dest, variant="extension"), 3)
+        self.assertEqual(model_pack.check(dest, variant="mini"), 8)
+        self.assertFalse((dest / folder.name / "private.npz").exists())
+        self.assertEqual((dest / weight.relative_to(source)).read_bytes(), b"shared")
+        (dest / folder.name / "weights.pt").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            model_pack.install(source, dest, "extension")
+        self.assertEqual((dest / folder.name / "weights.pt").read_bytes(), b"changed")
+
+    def test_combined_mini_rejects_incomplete_extension(self):
+        source, _, dest = self.pack("mini")
+        folder = self.add_extension(source)
+        (folder / "weights.pt").unlink()
+        with self.assertRaisesRegex(ValueError, "weights.pt"):
+            model_pack.install(source, dest, "mini")
+        self.assertFalse(dest.exists())
+        (folder / "weights.pt").write_bytes(b"wrong")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            model_pack.install(source, dest, "mini")
+        self.assertFalse(dest.exists())
+        (folder / "weights.pt").write_bytes(b"weights.pt")
+        self.assertEqual(model_pack.install(source, dest, "mini"), 8)
+        self.assertFalse((dest / folder.name / "private.npz").exists())

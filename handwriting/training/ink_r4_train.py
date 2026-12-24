@@ -157,7 +157,7 @@ def collect(p, mode, source=None):
 
 def train(profile, mode, dest, source=None):
     ink_release.checked_renderer()
-    print('读取本档案的个人笔迹',flush=True)
+    print(f'{ink_release.DISPLAY}  ·  读取本档案的个人笔迹',flush=True)
     samples, origin = collect(profile, mode, source)
     print(f'整理 {len(samples)} 个不同汉字，校验分笔和图像',flush=True)
     refs.save(dest, mode, samples, origin)
@@ -168,13 +168,16 @@ def train(profile, mode, dest, source=None):
             raise ValueError('R4 试写为空')
     finally:
         ink_preload._shutdown()
-    print('个人参考已验证，试写完成',flush=True)
+    print(f'{ink_release.DISPLAY}  ·  个人参考已验证，试写完成',flush=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--mode',required=True,choices=ink_release.OFFICIAL)
+    parser.add_argument('--variant',choices=ink_release.PACKAGES,default=ink_release.VARIANT)
     parser.add_argument('--source',type=Path)
     parser.add_argument('--dest',required=True,type=Path)
     args = parser.parse_args()
+    if args.variant!=ink_release.VARIANT:
+        parser.error('试写模型与训练任务不一致，已停止训练')
     train(profiles.current, args.mode, args.dest, args.source)

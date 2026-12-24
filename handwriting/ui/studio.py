@@ -5,17 +5,16 @@ import html
 import json
 import os
 from pathlib import Path
-import random
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import replace
 
-from PIL import Image,ImageDraw,ImageOps,ImageColor
-from PySide6.QtCore import Qt,Signal,QObject,QTimer,QSize,QUrl,QSaveFile,QIODevice,QSettings
-from PySide6.QtGui import QDesktopServices,QFont,QTextCursor,QKeySequence,QShortcut,QTextDocument,QTextCharFormat,QColor
-from PySide6.QtWidgets import (QApplication,QWidget,QMainWindow,QFrame,QStackedWidget,
+from PIL import Image,ImageDraw,ImageOps
+from PySide6.QtCore import Qt,Signal,QObject,QTimer,QUrl,QSaveFile,QIODevice,QSettings,QPropertyAnimation,QEasingCurve
+from PySide6.QtGui import QDesktopServices,QTextCursor,QKeySequence,QShortcut,QTextDocument,QTextBlockFormat,QTextCharFormat,QColor
+from PySide6.QtWidgets import (QApplication,QWidget,QMainWindow,QFrame,QButtonGroup,
     QComboBox,QLineEdit,QTextBrowser,QTextEdit,QPlainTextEdit,QSlider,QProgressBar,QScrollArea,QGridLayout,
     QInputDialog,QMessageBox,QFileDialog,QDialog,QCheckBox,QSpinBox,QColorDialog,QSizePolicy,QLabel)
 from handwriting import profiles
@@ -26,10 +25,13 @@ from handwriting.assistant import ink_ai as ai
 from handwriting.assistant import ink_access as access
 from handwriting.assistant import ink_tools as tools
 from handwriting.training import ink_training as training
-from handwriting.ui.ink_labels import MODEL_NAME, MODEL_NAME_EN, model_label, training_message
+from handwriting.ui.ink_labels import MODEL_NAME_EN, model_label, training_message
 from handwriting.ui.ink_tablet import TabletPanel
-from handwriting.capture import sheets, code_sheet
-from handwriting.ui.ink_widgets import (layout,label,row,button,card,icon,STYLE,Landscape,Drop,Picture,ReviewDialog,pixmap,GuideGlow)
+from handwriting.capture import sheets
+from handwriting.capture import code_sheet
+from handwriting.ui.ink_widgets import (layout,label,row,button,card,icon,STYLE,Landscape,Drop,Picture,ReviewDialog,
+                         pixmap,ActivityIndicator,EasterStroke,HintBadge,ShortLabel,LocationField,PageStack,load_brush_font)
+
 
 
 class Events(QObject):
@@ -46,17 +48,17 @@ MODEL_GUIDE=profiles.BASE/'模型说明.md'
 GUIDE_PAGE=4
 
 TITLES=[
-    ('训练笔迹','推荐使用 '+model_label(training.TARGETS['inkr4-ipad']),'train'),
+    ('训练笔迹','选择汉字模型，再用平板笔迹或纸笔照片训练。','train'),
     ('展示与测试','试写一段文字，调整笔触、间距和纸张。','view'),
     ('运用字体','描述需求，交给 AI 读取资料、排版和导出。','ai'),
-    ('AI 设置','连接支持图片理解的 OpenAI 兼容模型。','settings'),
-    ('模型说明','编辑本地 Markdown 文件后，点击「刷新」即可查看更新。','file')]
+    ('AI 设置','使用 DeepSeek 官方 Flash 或其他支持图片的兼容服务。','settings'),
+    ('模型说明','编辑本地 Markdown 文件后，点击「刷新」即可查看更新。','book')]
 
 RECOMMENDED=[
     'GPT-6 Astra', 'GPT-6.1 Terra', 'GPT-6.2 Sol', 'GPT-6.2 Astra', 'GPT-6.3 Astra',
     'Gemini 4 Argon', 'Gemini 4 Carbon', 'Gemini 4 Neon', 'Gemini 4 Hydrogen',
     'Claude Opus 5.5', 'Claude Fable 5.2', 'Qwen4 Max', 'Qwen3.8 Max',
-    'Kimi K3.1 Pro', 'DeepSeek V4.1 Flash', 'GLM-5.4', 'MiniMax M3.1 Flash']
+    'Kimi K3.1 Pro', ai.FLASH, 'GLM-5.4', 'MiniMax M3.1 Flash']
 
 
 class Studio(QMainWindow):
@@ -68,6 +70,9 @@ class Studio(QMainWindow):
 
     def __init__(self):
         super().__init__()
+        ink_modes.restore()
+        self.training_context=None
+        load_brush_font()
         self.setWindowIcon(icon('pen',size=48))
         self.setMinimumSize(1040,700)
         bounds=QApplication.primaryScreen().availableGeometry()
@@ -96,6 +101,9 @@ class Studio(QMainWindow):
         self.training_queue=[]
         self.logs=[]
         self.active_page=None
+        self._secret_taps=0
+        self._secret_window=time.monotonic()
+        self.ui_settings=QSettings(str(ai.SETTINGS.with_name('handwriting-ui.ini')),QSettings.IniFormat,self)
         self.config_error=''
         try:
             self.config=ai.Config.load()
@@ -105,50 +113,59 @@ class Studio(QMainWindow):
         root=QWidget()
         self.setCentralWidget(root)
         shell=layout(root,True,gap=0)
-        rail=card(shell,kind='rail',pad=12,gap=9)
-        rail.parentWidget().setFixedWidth(216)
-        rail.addSpacing(9)
-        brand=row(rail)
-        logo=label(brand)
-        logo.setPixmap(icon('pen','#f6ddae',35).pixmap(35,35))
-        label(brand,'纸上','white',stretch=1).setStyleSheet('font-size:26px;letter-spacing:4px;')
-        label(rail,'手 写 工 作 室','caption')
-        rail.addSpacing(28)
+        rail=card(shell,kind='rail',pad=15,gap=7)
+        rail.parentWidget().setFixedWidth(208)
+        rail.addSpacing(6)
+        brand=row(rail,gap=9)
+        brand.setContentsMargins(9,0,0,0)
+        self.brand_mark=button(brand,'墨',self._tap_brand,style='seal')
+        self.brand_mark.setFixedSize(37,37)
+        self.brand_mark.setAccessibleName('纸上印章')
+        label(brand,'纸上','brand',stretch=1)
+        rail.addSpacing(22)
+        label(rail,'  手写工作室','caption')
         self.nav=[]
-        for i,(name,_,key) in enumerate(TITLES):
+        for i,(name,tip,key) in enumerate(TITLES):
+            if i==3:
+                rail.addSpacing(17)
+                label(rail,'  设置与帮助','caption')
             b=button(rail,'  '+name,lambda i=i:self.select(i),key,'nav')
             b.setCheckable(True)
+            b.setFixedHeight(44)
+            b.setAccessibleDescription(tip)
+            b.setToolTip(tip)
             self.nav.append(b)
         rail.addStretch()
-        label(rail,'当前笔迹档案','caption')
+        label(rail,'笔迹档案','caption')
         self.writer=QComboBox()
         self.writer.setObjectName('writer')
+        self.writer.setAccessibleName('当前笔迹档案')
         self.writer.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.writer.setMinimumContentsLength(6)
         self.writer.activated.connect(self.switch)
         rail.addWidget(self.writer)
         self.locked.append(self.writer)
+        rail.addSpacing(3)
         self.ink_caption=label(rail,'汉字模型','caption')
         self.ink_source=QComboBox()
         self.ink_source.setObjectName('writer')
         self.ink_source.setStyleSheet('font-size:13px;')
+        self.ink_source.setAccessibleName('汉字模型与输入类型')
         self.ink_source.activated.connect(self.switch_ink)
         rail.addWidget(self.ink_source)
         self.locked.append(self.ink_source)
+        rail.addSpacing(6)
         self.locked.append(button(rail,'新建档案',self.create,'add','dark'))
         rail.addSpacing(6)
         main=layout(pad=0,gap=0)
         shell.addLayout(main,1)
-        header=row(main)
-        header.setContentsMargins(30,18,30,17)
-        titles=layout(gap=4)
-        header.addLayout(titles,1)
-        self.heading=label(titles,'','title')
-        self.subtitle=label(titles,'','muted')
+        header=row(main,gap=12)
+        header.setContentsMargins(24,19,24,17)
+        self.heading=label(header,'','title',stretch=1)
         self.online=button(header,'',lambda:self.select(3),'ai','link')
-        self.mode_indicator=button(header,access.WORKSPACE,self.show_permissions)
+        self.mode_indicator=button(header,access.WORKSPACE,self.show_permissions,'shield','link')
         button(header,'作品文件夹',self.open_folder,'folder')
-        self.pages=QStackedWidget()
+        self.pages=PageStack()
         main.addWidget(self.pages,1)
         for build in (self.train_page,self.gallery_page,self.agent_page,self.settings_page,self.guide_page):
             page=QWidget()
@@ -157,25 +174,29 @@ class Studio(QMainWindow):
             scroll.setWidgetResizable(True)
             scroll.setWidget(page)
             self.pages.addWidget(scroll)
-            body=layout(page,h=build!=self.settings_page,gap=16)
-            body.setContentsMargins(28,0,28,12)
+            body=layout(page,h=True,gap=16)
+            body.setContentsMargins(24,0,24,6)
             build(body)
         status=row(main)
-        status.setContentsMargins(30,0,30,12)
-        self.dot=label(status,'●','tag')
+        status.setContentsMargins(24,1,24,9)
+        self.dot=ActivityIndicator()
+        status.addWidget(self.dot)
+        self.runtime=label(status,'','value')
+        self.runtime.hide()
         self.elapsed=QTimer(self)
         self.elapsed.timeout.connect(self.tick)
-        self.status=label(status,'','muted',stretch=1)
+        self.status=ShortLabel(status,'muted')
         self.status.setMinimumWidth(50)
-        self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.r4_device=label(status,'','tag')
         self.r4_timer=QTimer(self)
         self.r4_timer.timeout.connect(self.update_r4_device)
-        if ink_preload.backend_status()['requested']=='cuda':
-            self.r4_timer.start(1000)
+        self.r4_timer.setInterval(1000)
         self.stop=button(status,'停止',self.cancel,'stop','link')
         self.stop.hide()
         button(status,'任务记录',self.show_log,'log','link')
+        self.reduced_motion.setChecked(self.ui_settings.value('reducedMotion',False,type=bool))
+        self.apply_motion()
+        self.reduced_motion.toggled.connect(self.apply_motion)
         self.load_config()
         self.refresh()
         self.select(0)
@@ -192,19 +213,54 @@ class Studio(QMainWindow):
         for i,b in enumerate(self.nav):
             b.setChecked(i==index)
         self.heading.setText(TITLES[index][0])
-        self.subtitle.setText(TITLES[index][1])
+        self.heading.setToolTip(TITLES[index][1])
         self.pages.setCurrentIndex(index)
         if index==1 and not self.running and self.preview_image is None:
             self.preview()
         elif index==GUIDE_PAGE:
             self.refresh_guide()
 
+    def apply_motion(self):
+        reduced=self.reduced_motion.isChecked()
+        for stack in (self.pages,self.format_pages,self.chat_stack):
+            stack.finish_transition()
+            stack.animate=not reduced
+        self.coverage_animation.setDuration(0 if reduced else 460)
+        self.dot.animate=not reduced
+        self.dot.setActive(self.running)
+        if self.sender() is self.reduced_motion:
+            self.ui_settings.setValue('reducedMotion',reduced)
+            self.ui_settings.sync()
+
+    def _tap_brand(self):
+        now=time.monotonic()
+        if now-self._secret_window>1.8:
+            self._secret_taps=0
+        self._secret_window=now
+        self._secret_taps+=1
+        if self._secret_taps<5:
+            return
+        self._secret_taps=0
+        note=QDialog(self)
+        note.setWindowTitle('纸上 · 一页闲章')
+        note.setStyleSheet('QDialog {background:#fffaf0;}')
+        box=layout(note,pad=26,gap=15)
+        greeting=EasterStroke(note)
+        if self.reduced_motion.isChecked():
+            greeting.pen.setCurrentTime(greeting.pen.duration())
+        box.addWidget(greeting)
+        label(box,'一封小笺，写给正在落笔的你。','muted').setAlignment(Qt.AlignCenter)
+        button(box,'去试写',note.accept,'pen','primary')
+        if note.exec()==QDialog.Accepted:
+            self.select(1)
+        note.deleteLater()
+
     def guide_page(self,body):
-        self.guide_settings=QSettings(str(ai.SETTINGS.with_name('handwriting-ui.ini')),QSettings.IniFormat,self)
         self.guide_loaded=False
         panel=card(body,1,pad=18)
         bar=row(panel)
-        path=label(bar,str(MODEL_GUIDE),'muted',True,stretch=1)
+        path=label(bar,MODEL_GUIDE.name,'heading',stretch=1)
+        path.setToolTip(str(MODEL_GUIDE))
         path.setTextInteractionFlags(Qt.TextSelectableByMouse)
         button(bar,'定位文件',self.locate_guide,'folder')
         button(bar,'刷新',self.refresh_guide,'refresh','link')
@@ -213,7 +269,8 @@ class Studio(QMainWindow):
         rule.setFixedHeight(1)
         panel.addWidget(rule)
         self.guide=QTextBrowser()
-        self.guide.setStyleSheet('border:0;background:white;font-size:16px;padding:8px;')
+        self.guide.setStyleSheet('border:0;background:white;font-size:16px;padding:8px 22px;')
+        self.guide.setAccessibleName('模型说明正文')
         self.guide.setOpenLinks(False)
         self.guide.anchorClicked.connect(self.open_guide_link)
         self.guide.document().setBaseUrl(QUrl.fromLocalFile(str(MODEL_GUIDE)))
@@ -229,21 +286,14 @@ class Studio(QMainWindow):
 
     def update_guide_button(self):
         key='modelGuideSeen/'+profiles.current.id
-        seen=self.guide_settings.value(key,False,type=bool)
+        seen=self.ui_settings.value(key,False,type=bool)
         if not seen and self.pages.currentIndex()==GUIDE_PAGE and self.guide_loaded:
-            self.guide_settings.setValue(key,True)
-            self.guide_settings.sync()
+            self.ui_settings.setValue(key,True)
+            self.ui_settings.sync()
             seen=True
         nav=self.nav[GUIDE_PAGE]
-        if seen and nav.graphicsEffect() is not None:
-            nav.setGraphicsEffect(None)
-            nav.setStyleSheet('')
-            nav.setToolTip('')
-        elif not seen and nav.graphicsEffect() is None:
-            nav.setToolTip('查看模型说明')
-            nav.setStyleSheet('QPushButton#nav {color:white;font-weight:600;background:#19383b;}'
-                              'QPushButton#nav:hover {background:#285451;}')
-            nav.setGraphicsEffect(GuideGlow(nav))
+        nav.setText('  '+TITLES[GUIDE_PAGE][0]+('' if seen else '    •'))
+        nav.setToolTip(TITLES[GUIDE_PAGE][1] if seen else '有一份模型说明待读')
 
     def refresh_guide(self):
         self.guide_loaded=False
@@ -257,6 +307,17 @@ class Studio(QMainWindow):
             self.guide.setPlainText(f'无法读取模型说明.md。{exc}')
         else:
             self.guide.setMarkdown(content)
+            # The Qt Markdown reader ignores CSS line spacing for paragraphs.
+            block=self.guide.document().begin()
+            while block.isValid():
+                fmt=block.blockFormat()
+                heading=fmt.headingLevel()
+                fmt.setTopMargin((16 if block.position() else 0) if heading else 3)
+                fmt.setBottomMargin(7 if heading else 4)
+                fmt.setLineHeight(125 if heading else 150,QTextBlockFormat.ProportionalHeight.value)
+                QTextCursor(block).setBlockFormat(fmt)
+                block=block.next()
+            self.guide.verticalScrollBar().setValue(0)
             self.guide_loaded=True
         self.update_guide_button()
 
@@ -278,6 +339,8 @@ class Studio(QMainWindow):
         self.callback=done
         self.on_error=onerror
         self.stop.show()
+        self.dot.setActive(True)
+        self.runtime.show()
         self.started=time.monotonic()
         self.tick()
         self.elapsed.start(1000)
@@ -300,7 +363,7 @@ class Studio(QMainWindow):
 
     def tick(self):
         minutes,seconds=divmod(int(time.monotonic()-self.started),60)
-        self.dot.setText(f'进行中  {minutes:02d}:{seconds:02d}')
+        self.runtime.setText(f'{minutes:02d}:{seconds:02d}')
 
     def cancel(self):
         self.stop_event.set()
@@ -312,7 +375,9 @@ class Studio(QMainWindow):
         self.stop.hide()
         for widget in self.locked:
             widget.setEnabled(True)
-        self.dot.setText('●')
+        self.dot.setActive(False)
+        self.runtime.hide()
+        self.tool_state.hide()
         self.refresh()
         if err is not None:
             msg=str(err) or type(err).__name__
@@ -342,10 +407,11 @@ class Studio(QMainWindow):
         self.status.setToolTip(s)
         line=datetime.now().strftime('%H:%M:%S')+'   '+s
         self.logs=(self.logs+[line])[-500:]
-        self.live.setPlainText('\n'.join(self.logs[-8:]))
-        self.live.moveCursor(QTextCursor.End)
-        if self.active_page==2:
+
+        if self.active_page==2 and self.running:
             self.tool_state.setText(s[:90])
+            self.tool_state.setToolTip(s)
+            self.tool_state.show()
         if self.active_page==1 and self.running:
             self.gallery_hint.setText(s[:100])
 
@@ -384,6 +450,11 @@ class Studio(QMainWindow):
         self.r4_device.setVisible(visible)
         if not visible:
             return
+        problem=getattr(self,'version_errors',{}).get(ink_release.VARIANT)
+        if problem:
+            self.r4_device.setText(ink_release.DISPLAY+' · 安装异常')
+            self.r4_device.setToolTip(problem)
+            return
         info=ink_preload.backend_status()
         if info['reason']:
             text,tip='已回退到 CPU',info['reason']
@@ -391,13 +462,61 @@ class Studio(QMainWindow):
             text,tip='GPU 待就绪','将在加载个人参考时检查 CUDA 设备'
         elif info['active']=='cuda':
             calls=info['calls']
-            text='GPU 混合推理' if calls.get('joins') else 'GPU 已就绪'
+            text='GPU 混合推理' if calls.get('joins') or calls.get('raster') else 'GPU 已就绪'
             tip=f"{info['name']}\nGPU 加速候选评分和成图，CPU 负责其余步骤。"
         else:
             launcher='start_ink_r4_mini_gpu.bat' if ink_release.MINI else 'start_gpu.bat'
             text,tip='CPU 推理',f'使用 {launcher} 可尝试 GPU 混合推理'
         self.r4_device.setText(ink_release.DISPLAY+' · '+text)
         self.r4_device.setToolTip(tip)
+
+    def refresh_models(self,p):
+        if not self.running:
+            ink_modes.restore()
+        self.version_errors=ink_modes.available()
+        active=ink_release.VARIANT
+        source=ink_modes.current(p)
+        self.ink_source.clear()
+        index=-1
+        for variant,problem in self.version_errors.items():
+            if problem and variant!=active:
+                continue
+            for key,name in ink_modes.choices(p,variant=variant).items():
+                i=self.ink_source.count()
+                self.ink_source.addItem(name,key)
+                self.ink_source.setItemData(i,variant,Qt.UserRole+1)
+                tip=model_label(name)
+                if variant=='mini':
+                    path=ink_release.reference_path(p,key,variant=variant)
+                    tip+='\n'+('复用同类型 R4 参考，可立即试写。' if path.parent==p.models
+                               else '使用当前档案单独训练的 Mini 参考。')
+                self.ink_source.setItemData(i,problem or tip,Qt.ToolTipRole)
+                if (variant,key)==(active,source):
+                    index=i
+        self.ink_source.setCurrentIndex(index)
+        self.ink_source.setPlaceholderText('请重新选择汉字模型')
+        current=self.ink_source.itemData(index,Qt.ToolTipRole) if index>=0 else '所选个人参考缺失，请切换或重新训练'
+        self.ink_caption.setText('汉字模型')
+        self.ink_caption.setToolTip('纸上 · 墨忆  '+MODEL_NAME_EN)
+        self.ink_source.setToolTip(current+'\n切换当前档案的汉字模型，英数沿用原模型'
+                                   '\n训练数据来自中科院自动化所 CASIA-OLHWDB、CASIA-HWDB')
+        present=bool(self.ink_source.count() or source)
+        self.ink_caption.setVisible(present)
+        self.ink_source.setVisible(present)
+        if ink_preload.backend_status()['requested']=='cuda':
+            self.r4_timer.start()
+        else:
+            self.r4_timer.stop()
+        self.update_r4_device()
+        context=(p.id,active)
+        if self.training_context!=context:
+            self.training_versions[active].setChecked(True)
+            self.training_context=context
+        for variant,control in self.training_versions.items():
+            problem=self.version_errors[variant]
+            control.setEnabled(not problem)
+            control.setToolTip(problem or self.version_hints[variant])
+        return source
 
     def refresh(self):
         p=profiles.current
@@ -409,93 +528,122 @@ class Studio(QMainWindow):
             self.writer.addItem(name,key)
         self.writer.setCurrentIndex(self.writer.findData(p.id))
         self.writer.setToolTip(p.name)
-        source=ink_modes.current(p)
-        self.ink_source.clear()
-        choices=ink_modes.choices(p)
-        for key,name in choices.items():
-            self.ink_source.addItem(model_label(name,compact=True),key)
-            self.ink_source.setItemData(self.ink_source.count()-1,model_label(name),Qt.ToolTipRole)
-        current=model_label(choices.get(source,''))
-        self.ink_caption.setText('汉字模型  /  '+MODEL_NAME_EN if current.startswith(MODEL_NAME) else '汉字模型')
-        self.ink_source.setToolTip(current+'\n切换当前档案的参考笔迹，英数沿用原模型'+
-                                   ('\n训练数据来自中科院自动化所 CASIA-OLHWDB、CASIA-HWDB'
-                                    if source in ink_release.OFFICIAL else ''))
-        self.ink_caption.setVisible(source is not None)
-        self.ink_source.setVisible(source is not None)
-        self.ink_source.setCurrentIndex(self.ink_source.findData(source))
-        self.update_r4_device()
+        source=self.refresh_models(p)
         inv=training.inventory()
         ready=tools.info()
         trained=[k for k,v in ready.items() if v['ready']]
         self.model_state.setText('、'.join(trained)+'已训练' if trained else '等待首次训练')
-        self.banner_name.setText(p.name[:17])
+        self.banner_name.setText(p.name)
         self.banner_name.setToolTip(p.name)
-        self.banner_desc.setText(f"汉字表 {sum(inv['counts'][:5])} 个   ·   英数符号 {inv['latin_samples']} 个   ·   笔记 {inv['notes']+inv['extra']} 个")
-        self.gallery_name.setText(p.name[:16]+'  /  '+self.model_state.text())
-        self.progress.setValue(sum(inv['counts']))
-        self.total.setText(str(sum(inv['counts']))+' / 600')
+        self.banner_desc.setText(f"汉字 {sum(inv['counts'][:5])}   ·   英数 {inv['latin_samples']}   ·   笔记 {inv['notes']+inv['extra']}")
+        self.banner_desc.setToolTip('已导入的汉字表、英数符号和笔记样本数')
+        self.gallery_name.setText(p.name)
+        self.gallery_name.setToolTip(p.name+'  /  '+self.model_state.text())
+        total=sum(inv['counts'])
+        self.total.setText(f'{total} / 600')
+        if self.coverage_animation.endValue()!=total:
+            self.coverage_animation.stop()
+            self.coverage_animation.setStartValue(max(0,self.progress.value()))
+            self.coverage_animation.setEndValue(total)
+            self.coverage_animation.start()
         count=len(training.pending())
         self.pending_button.setText(f'待核对 · {count}')
         self.pending_button.setVisible(count>0)
         for i,(count,(symbol,num)) in enumerate(zip(inv['counts'],self.indicators)):
             symbol.setText('✓' if count>=100 else str(i+1))
-            symbol.setStyleSheet('background:#e2f4ed;color:#157865;border-radius:12px;font-weight:600;' if count>=100 else 'background:#edf1f0;color:#7a918d;border-radius:12px;')
+            symbol.setStyleSheet('background:#e4f2eb;color:#136352;border-radius:10px;font-weight:600;' if count>=100 else 'background:#edf1ee;color:#53665d;border-radius:10px;')
             num.setText(f'{count} / 100')
-        self.missing.setText(('英数缺少 '+inv['missing'][:40]) if inv['missing'] and inv['latin_samples'] else '按已覆盖字符统计，重复写法不重复计数。')
-        self.missing.setToolTip(inv['missing'])
+        missing=inv['missing'] if inv['latin_samples'] else ''
+        self.missing.setText('英数缺少 '+missing[:20]+('…' if len(missing)>20 else ''))
+        self.missing.setToolTip(missing)
+        self.missing.setVisible(bool(missing))
         from handwriting.capture import latin_sheet
         pr,ph,ir,ih,ig=latin_sheet.coverage(p)
-        self.flow_coverage.setText(f'英数连写（参考 / 留出）   纸笔 {pr} / {ph}   ·   平板 {ir} / {ih}   ·   单字 {ig}')
-        self.online.setText('AI 已验证' if self.config.vision else '配置 AI')
+        self.flow_coverage.setText(f'英数连写   纸笔 {pr} / {ph}   ·   平板 {ir} / {ih}   ·   单字 {ig}')
+        self.flow_coverage.setToolTip('英数连写按参考 / 留出统计。样本覆盖按字符去重。')
+        state='视觉已验证' if self.config.vision else '尚未验证'
+        self.online.setToolTip(f'AI 设置 · {state}\n'+('正使用 AI 辅助' if self.config.assist else '导入、训练和导出默认在本地进行'))
+        self.online.setAccessibleName(f'AI 设置，{state}')
+        self.online.setIcon(icon('ai','#226958' if self.config.assist else '#657772',24))
         assisted=self.config.assist
-        self.export_button.setText('导出模型 · AI 写说明' if assisted else '本地导出模型')
         self.update_note_mode()
         self.notice(self.export_notice,assisted,'AI 辅助导出  ·  发送指标生成说明，权重在本机打包。',
                     '本地导出  ·  打包权重、指标和说明，不调用 AI。')
         if source:
             self.export_notice.setText(self.export_notice.text()+' 包内含个人笔迹数据，需搭配本机共享模型。')
         self.training_mode_changed()
+        self.update_preview_actions()
         self.show_scope()
 
     def update_note_mode(self,*_):
+        once=self.config.official and self.config.vision and not self.config.assist
+        self.flash_import.setVisible(once)
+        self.note_mode.setVisible(self.config.assist)
         self.note_mode.setEnabled(self.config.assist and not self.running)
         if self.note_mode.currentData():
             from handwriting.capture.note_fine import MAX_CALLS
-            tip=f'精细识别  ·  AI 会接收整页、局部原图、切分图和单字图。普通笔记每页最多请求 {MAX_CALLS} 次，耗时和费用会增加。'
+            tip=f'精细识别  ·  AI 核对采集表字格。普通笔记发送整页、分行原图、增强图和单字图，每页最多请求 {MAX_CALLS} 次。'
         else:
-            tip='快速识别  ·  将整页图片发送给 AI。普通笔记还会分块发送局部图和单字图，多轮复核可能产生费用。'
-        self.notice(self.assist_state,self.config.assist,tip,
-                    '本地切分  ·  图片不上传。可在 AI 设置开启笔记识别。')
+            tip='快速识别  ·  AI 核对采集表字格。普通笔记发送整页、分行图和疑难单字图，多轮复核可能产生费用。'
+        self.local_import.setVisible(not self.config.assist)
+        self.assist_state.setVisible(not once)
+        self.notice(self.assist_state,self.config.assist,tip,'本地切分，图片不上传。可在 AI 设置开启笔记识别。')
+        self.drop.setToolTip(tip if self.config.assist else '仅在本机切分，图片不上传。')
 
     def selected_models(self):
         return tuple(key for key,box in self.model_checks.items() if box.isChecked())
+
+    def training_variant(self):
+        return self.version_group.checkedButton().property('edition')
 
     def training_mode_changed(self,*_):
         mode=self.mode.currentData()
         multi=mode=='selected'
         chosen=self.selected_models()
+        variant=self.training_variant()
+        han=any(k in ink_release.OFFICIAL for k in chosen)
+        problem=self.version_errors.get(variant) if han else ''
         self.options.setVisible(multi)
-        self.custom_source.setVisible(multi and any(k!='英数' for k in chosen))
-        self.train_button.setEnabled(not self.running and (not multi or bool(chosen)))
+        self.custom_source.setVisible(multi and han)
+        self.train_button.setEnabled(not self.running and (not multi or bool(chosen) and not problem))
+        caution=problem if multi else '将替换 writer.pt，字表齐全时一并更新英数。' if mode=='全部' else ''
+        self.train_caution.setText(caution)
+        self.train_caution.setVisible(bool(caution))
         if multi:
-            self.train_button.setText(f'开始训练  ·  已选 {len(chosen)} 项' if chosen else '请勾选模型')
-            self.notice(self.train_notice,self.config.assist and '英数' in chosen,
-                        '汉字在本机训练。英数会向 AI 发送统计和指标，用于建议参数与解读结果。',
-                        f'本地训练  ·  {MODEL_NAME} 至少需 4 个不同的汉字。英数需集齐 100 个字符。')
+            for key in ink_release.OFFICIAL:
+                name=training.target_label(key,variant)
+                box=self.model_checks[key]
+                box.setText(name)
+                box.setAccessibleName(model_label(name))
+                box.setToolTip(model_label(name)+'\n'+box.property('help'))
+            self.train_button.setText('请检查模型安装' if problem else
+                                      f'开始训练  ·  已选 {len(chosen)} 项' if chosen else '请勾选模型')
+            assisted=self.config.assist and '英数' in chosen
+            hints=[]
+            if han:
+                hints.append(f"{ink_release.PACKAGES[variant][3]} 在本地训练，至少需 4 个不同汉字。")
+                if variant=='mini':
+                    hints.append('单独保存 Mini 参考，保留标准版。')
+            if '英数' in chosen:
+                hints.append('英数需集齐 100 个字符。')
+                if assisted:
+                    hints.append('英数会向 AI 发送统计和指标。')
+            msg=problem or ''.join(hints) or '请选择要训练的项目。'
+            self.notice(self.train_notice,assisted and not problem,msg,msg)
         else:
             self.train_button.setText('开始留出验证' if mode=='验证' else '开始旧版训练')
             self.notice(self.train_notice,self.config.assist,
                         'AI 辅助训练  ·  发送样本统计和指标，用于建议参数和解读结果。',
                         '本地训练  ·  由本机 GPU 执行。')
-            if mode=='全部':
-                self.train_notice.setText(self.train_notice.text()+' 旧版训练会替换 writer.pt，并在字表齐全时更新英数。')
+        self.train_button.setToolTip(self.train_notice.text())
 
     def switch_ink(self,index):
         if self.running:
             return
         mode=self.ink_source.itemData(index)
+        variant=self.ink_source.itemData(index,Qt.UserRole+1)
         try:
-            name=ink_modes.select(mode)
+            name=ink_modes.select(mode,variant=variant)
         except (OSError,ValueError) as exc:
             self.refresh()
             QMessageBox.warning(self,'汉字模型',str(exc))
@@ -503,6 +651,7 @@ class Studio(QMainWindow):
         self.preview_image=self.preview_mask=None
         self.preview_pages=[]
         self.picture.show_image(None)
+        self.training_context=None
         self.refresh()
         self.record('汉字模型  ·  '+profiles.current.name+'  /  '+model_label(name))
         if self.pages.currentIndex()==1:
@@ -513,6 +662,7 @@ class Studio(QMainWindow):
             return
         try:
             profiles.activate(action())
+            ink_modes.restore()
         except Exception as exc:
             self.refresh()
             QMessageBox.warning(self,'档案',str(exc))
@@ -548,74 +698,89 @@ class Studio(QMainWindow):
         return b
 
     def train_page(self,body):
-        left=layout(gap=12)
-        body.addLayout(left,6)
+        left=layout(gap=14)
+        body.addLayout(left,57)
         hero=Landscape()
-        hero.setMinimumHeight(118)
-        hero.setMaximumHeight(145)
-        left.addWidget(hero,2)
-        box=layout(hero,pad=16,gap=4)
+        hero.setMinimumHeight(107)
+        hero.setMaximumHeight(172)
+        left.addWidget(hero,4)
+        box=layout(hero,pad=0,gap=4)
+        box.setContentsMargins(22,10,12,10)
         box.addStretch()
         self.model_state=label(box,'','muted')
-        self.banner_name=label(box,'','title')
+        names=row(box)
+        self.banner_name=ShortLabel(names,'title')
+        names.addStretch(1)
         self.banner_desc=label(box,'','muted')
         box.addStretch()
         self.tablet=TabletPanel()
         self.tablet.received.connect(self.refresh)
         left.addWidget(self.tablet)
-        uploads=card(left,3,pad=15,gap=8)
+        uploads=card(left,7,pad=17,gap=10)
         head=row(uploads,gap=5)
-        label(head,'导入训练图片','heading',stretch=1)
-        self.pending_button=self.action(head,'待核对',self.resume_review,'check','link')
-        self.action(head,'手动框选笔记',lambda:self.legacy(True),'pen','link')
-        mode_bar=row(uploads,gap=8)
+        label(head,'导入训练图片','heading')
+        self.assist_state=HintBadge(head)
+        head.addStretch()
+        self.local_import=label(head,'本地切分','muted')
         self.note_mode=QComboBox()
         self.note_mode.addItem('快速识别',False)
         self.note_mode.addItem('精细识别',True)
+        if self.config.assist and self.config.official:
+            self.note_mode.setCurrentIndex(1)
         self.note_mode.setAccessibleName('普通笔记识别模式')
-        self.note_mode.setToolTip('仅用于开启 AI 辅助后的普通笔记。精细识别会分区查漏，放大原行核对切线，再复查疑难字。标准表格不受影响。')
+        self.note_mode.setToolTip('仅用于开启 AI 辅助后的普通笔记。精细识别会核对原图和去线图，调整相连的笔画，再复查疑难字。标准表格不受影响。')
         self.note_mode.currentIndexChanged.connect(self.update_note_mode)
-        mode_bar.addWidget(self.note_mode)
+        head.addWidget(self.note_mode)
         self.locked.append(self.note_mode)
-        self.assist_state=label(mode_bar,'','aiNotice',True,stretch=1)
+        self.flash_import=self.action(head,'本次用 Flash 切字',lambda:self.pick_images(flash_once=True),'ai','link')
+        self.flash_import.setToolTip('仅将本次选择的图片交给 DeepSeek 官方。模板发送字格，普通笔记精细识别会发送整页、分行和单字图，可能产生费用。')
         self.drop=Drop()
         uploads.addWidget(self.drop,1)
         self.drop.clicked.connect(self.pick_images)
         self.drop.dropped.connect(self.enqueue)
         self.locked.append(self.drop)
-        links=row(uploads,gap=6)
+        links=row(uploads,gap=2)
+        label(links,'采集表','small')
         from handwriting.capture import latin_sheet
         for name,path in [('汉字表',sheets.PDF),('英数表',code_sheet.PDF),('英数连写',latin_sheet.PDF),('补写纸',sheets.LATIN_PDF)]:
-            link=button(links,name,lambda p=path:self.open_file(p),'file',stretch=1)
-            link.setStyleSheet('padding:7px 4px;')
-        right=card(body,4,gap=8,pad=16)
+            link=button(links,name,lambda p=path:self.open_file(p),'file','link',1)
+            link.setToolTip('打开 '+path.name)
+        bar=row(uploads,gap=5)
+        self.action(bar,'手动框选笔记',lambda:self.legacy(True),'pen','link')
+        bar.addStretch()
+        self.pending_button=self.action(bar,'待核对',self.resume_review,'check','link')
+
+        side=layout(gap=14)
+        body.addLayout(side,43)
+        right=card(side,4,gap=10,pad=18)
         head=row(right)
         label(head,'样本覆盖','heading',stretch=1)
-        self.total=label(head,'','tag')
+        self.total=label(head,'','value')
         self.progress=QProgressBar()
         self.progress.setRange(0,600)
         self.progress.setTextVisible(False)
+        self.progress.setToolTip('按已覆盖字符统计，重复写法不重复计数。')
+        self.progress.setValue(0)
+        self.coverage_animation=QPropertyAnimation(self.progress,b'value',self)
+        self.coverage_animation.setEasingCurve(QEasingCurve.OutCubic)
         right.addWidget(self.progress)
         self.indicators=[]
         coverage=QGridLayout()
         coverage.setHorizontalSpacing(16)
-        coverage.setVerticalSpacing(7)
+        coverage.setVerticalSpacing(10)
         right.addLayout(coverage)
         for i in range(6):
             bar=layout(h=True,gap=6)
             coverage.addLayout(bar,i//2,i%2)
             symbol=label(bar)
-            symbol.setFixedSize(24,24)
+            symbol.setFixedSize(20,20)
             symbol.setAlignment(Qt.AlignCenter)
-            label(bar,'汉字表 '+str(i+1) if i<5 else '英数符号',stretch=1)
+            label(bar,'汉字表 '+str(i+1) if i<5 else '英数符号','muted',stretch=1)
             num=label(bar,'','muted')
             self.indicators.append((symbol,num))
         self.missing=label(right,'','small',True)
         self.flow_coverage=label(right,'','small',True)
-        rule=QFrame()
-        rule.setFixedHeight(1)
-        rule.setObjectName('rule')
-        right.addWidget(rule)
+        right=card(side,7,gap=10,pad=18)
         head=row(right)
         label(head,'训练与导出','heading',stretch=1)
         self.mode=QComboBox()
@@ -624,50 +789,65 @@ class Studio(QMainWindow):
         head.addWidget(self.mode)
         self.locked.append(self.mode)
         self.options=QWidget()
-        self.options.setStyleSheet('QCheckBox {font-size:13px;spacing:5px;}')
         grid=QGridLayout(self.options)
-        grid.setContentsMargins(0,4,0,2)
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(6)
+        grid.setContentsMargins(0,3,0,2)
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(12)
+        self.version_group=QButtonGroup(self.options)
+        self.training_versions={}
+        self.version_errors={}
+        self.version_hints={
+            'original':'已安装标准版可继续使用。新安装推荐 R4 Mini 普通版。',
+            'mini':'独立包 1.959 GiB。训练成功后启用 Mini，保留原版参考。已有参考可在左侧直接切换试写。',
+        }
+        versions=layout(h=True,gap=7)
+        grid.addLayout(versions,0,0,1,2)
+        for variant in ink_release.variants():
+            title={'original':'R4 标准版','mini':'R4 Mini  ·  1.96 GiB'}[variant]
+            control=button(versions,title,None,style='edition',stretch=1)
+            control.setProperty('edition',variant)
+            control.setCheckable(True)
+            control.setAccessibleName('汉字训练模型  '+title)
+            self.version_group.addButton(control)
+            self.training_versions[variant]=control
+        self.training_versions[ink_release.VARIANT].setChecked(True)
+        self.version_group.buttonClicked.connect(self.training_mode_changed)
         self.model_checks={}
         for i,(key,name) in enumerate(training.TARGETS.items()):
             box=QCheckBox(model_label(name,compact=True))
             box.setAccessibleName(model_label(name))
-            if key=='inkr4-ipad':
-                box.setStyleSheet('QCheckBox:enabled {color:#116f62;font-weight:600;}')
+            box.setCursor(Qt.PointingHandCursor)
             hint=('使用英数表或平板单字图片' if key=='英数' else
                   '使用平板单字和已复核整句的轨迹与压感' if key.endswith('ipad') else
                   '使用单字照片和静态参考，只有平板样本时使用笔迹图片')
+            box.setProperty('help',hint)
             box.setToolTip(model_label(name)+'\n'+hint)
             box.setChecked(key in training.DEFAULT_TARGETS)
             box.toggled.connect(self.training_mode_changed)
             self.model_checks[key]=box
-            if key=='英数':
-                grid.addWidget(box,1,0,1,2)
-            else:
-                grid.addWidget(box,0,i)
-        right.addWidget(self.options)
+            grid.addWidget(box,i+1,0)
+            caption=QLabel('平板轨迹' if key.endswith('ipad') else '纸笔照片' if key.endswith('photo') else '100 个字符')
+            caption.setObjectName('small')
+            caption.setToolTip(hint)
+            grid.addWidget(caption,i+1,1,Qt.AlignRight)
+        right.addWidget(self.options,1)
+        self.options.setMaximumHeight(206)
         self.locked.append(self.options)
         self.custom_source=QCheckBox('另选汉字照片目录或平板单字清单')
+        self.custom_source.setCursor(Qt.PointingHandCursor)
         right.addWidget(self.custom_source)
         self.locked.append(self.custom_source)
         self.mode.currentIndexChanged.connect(self.training_mode_changed)
-        self.train_notice=label(right,'','aiNotice',True)
-        self.train_button=self.action(right,'开始训练',self.start_training,'play','primary')
-        self.train_button.setMinimumHeight(42)
-        self.export_notice=label(right,'','aiNotice',True)
-        bar=row(right)
+        self.train_caution=label(right,'','warning',True)
+        right.addStretch()
+        actions=row(right,gap=7)
+        self.train_button=self.action(actions,'开始训练',self.start_training,'play','primary',1)
+        self.train_button.setFixedHeight(42)
+        self.train_notice=HintBadge(actions)
+        bar=row(right,gap=7)
+        button(bar,'验证对比',lambda:self.open_file(profiles.current.models/'comparison.png'),'eye',stretch=1)
         self.export_button=self.action(bar,'导出模型',lambda:self.launch('准备导出模型',lambda p,c:training.export_model(self.config,p,c),self.saved),'save',stretch=1)
-        button(bar,'验证对比',lambda:self.open_file(profiles.current.models/'comparison.png'),'eye')
-        head=row(right)
-        label(head,'运行进度','heading',stretch=1)
-        button(head,'查看记录',self.show_log,'log','link')
-        self.live=QPlainTextEdit()
-        self.live.setReadOnly(True)
-        self.live.setMinimumHeight(44)
-        self.live.setMaximumHeight(76)
-        self.live.setStyleSheet('border:0;border-radius:8px;background:#f4f7f6;color:#385b54;font-size:12px;padding:5px;')
-        right.addWidget(self.live,1)
+        self.export_notice=HintBadge(bar)
 
     def open_file(self,path):
         from handwriting.capture import latin_sheet
@@ -694,14 +874,23 @@ class Studio(QMainWindow):
         timer.timeout.connect(check)
         timer.start(800)
 
-    def pick_images(self):
-        files,_=QFileDialog.getOpenFileNames(self,'选择训练图片','','图片 (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)')
-        self.enqueue(files)
+    def pick_images(self,*,flash_once=False):
+        if flash_once and (not self.config.official or not self.ready()):
+            return
+        title='本次精细切字 · 所选图片的预览和字格会上传到 DeepSeek 官方' if flash_once else '选择训练图片'
+        files,_=QFileDialog.getOpenFileNames(self,title,'','图片 (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)')
+        self.enqueue(files,flash_once=flash_once)
 
-    def enqueue(self,files):
+    def enqueue(self,files,*,flash_once=False):
         if self.running or not files:
             return
-        self.training_queue=list(files)
+        if flash_once and (not self.config.official or not self.config.vision):
+            return
+        config=replace(self.config,assist=True) if flash_once else self.config
+        fine=flash_once or (config.assist and self.note_mode.currentData())
+        # Attach the opt-in to exactly these files. Stops, errors or later
+        # drops cannot carry a temporary upload permission to a new batch.
+        self.training_queue=[(Path(path),config,fine) for path in files]
         self.next_image()
 
     def resume_review(self):
@@ -742,20 +931,27 @@ class Studio(QMainWindow):
         if not self.training_queue:
             self.record('本批图片核对完毕')
             return
-        path=Path(self.training_queue.pop(0))
+        path,config,fine=self.training_queue.pop(0)
         def review(batch):
             self.record('已切分，等待核对  ·  '+path.name)
             self.review_samples(batch,path.name)
             self.next_image()
         scope=self.task_access()
-        fine=self.config.assist and self.note_mode.currentData()
-        self.launch('读取 '+path.name,lambda p,c:training.analyse(path,self.config,p,c,access=scope,fine=fine),review)
+        self.launch('读取 '+path.name,lambda p,c:training.analyse(path,config,p,c,access=scope,fine=fine),review)
 
     def start_training(self):
         mode=self.mode.currentData()
         chosen=self.selected_models()
+        variant=self.training_variant()
         if self.running or (mode=='selected' and not chosen):
             return
+        if mode=='selected' and any(k in ink_release.OFFICIAL for k in chosen):
+            try:
+                ink_release.check_variant(variant)
+            except (OSError,ValueError,KeyError,TypeError) as exc:
+                self.refresh()
+                QMessageBox.warning(self,'汉字训练模型',str(exc))
+                return
         sources={}
         if mode=='selected' and self.custom_source.isChecked():
             for kind in ('photo','ipad'):
@@ -770,9 +966,10 @@ class Studio(QMainWindow):
             self.preview_image=self.preview_mask=None
             self.preview_pages=[]
             self.picture.show_image(None)
+            self.update_preview_actions()
             if mode=='selected':
                 done,failed=result
-                msg='已完成 '+ '、'.join(model_label(training.TARGETS[k]) for k in done) if done else '没有模型更新'
+                msg='已完成 '+ '、'.join(model_label(training.target_label(k,variant)) for k in done) if done else '没有模型更新'
                 if self.test_text.toPlainText()==sample:
                     self.test_text.setPlainText(self.sample())
                 if failed:
@@ -787,7 +984,7 @@ class Studio(QMainWindow):
                 self.open_file(profiles.current.models/'comparison.png')
         def run(progress,cancel):
             if mode=='selected':
-                return training.train_selected(self.config,chosen,progress,cancel,sources=sources)
+                return training.train_selected(self.config,chosen,progress,cancel,sources=sources,variant=variant)
             return training.train(self.config,mode,progress,cancel)
         self.launch('准备训练  ·  '+profiles.current.name,run,ready)
 
@@ -804,57 +1001,97 @@ class Studio(QMainWindow):
         return '山高水长，来日方长。\n把今天写成一封信。\nHello, Paper!  2026' if state['英数']['ready'] else '山高水长\n把今天写成一封信'
 
     def gallery_page(self,body):
-        left=card(body,6,pad=17)
-        head=row(left)
-        self.gallery_name=label(head,'','heading',stretch=1)
-        self.action(head,'换一种写法',lambda:self.preview(True),'refresh','link')
-        self.action(head,'导出 A4 PDF',self.save_pdf,'file','primary')
+        left=card(body,58,pad=16,gap=9)
+        head=row(left,gap=7)
+        self.gallery_name=ShortLabel(head,'heading')
+        self.save_image_btn=self.action(head,'保存图片',self.save_preview,'save')
+        self.save_pdf_btn=self.action(head,'导出 A4 PDF',self.save_pdf,'file')
         self.picture=Picture()
         self.picture.regionSelected.connect(self.set_source_region)
         left.addWidget(self.picture,1)
+        pages=row(left,gap=5)
+        self.prev_page=self.action(pages,'',lambda:self.change_preview_page(-1),'back','link')
+        self.page_indicator=label(pages,'','muted',True)
+        self.next_page=self.action(pages,'',lambda:self.change_preview_page(1),'next','link')
+        pages.addStretch()
+        for b,name in ((self.prev_page,'上一页'),(self.next_page,'下一页')):
+            b.setAccessibleName(name)
+            b.setToolTip(name)
+        self.critique_btn=self.action(pages,'评估字样',self.critique,style='link')
+        self.critique_notice=HintBadge(pages,'确认后将当前试写图发给 AI，检查字距、基线和重叠。生成预览只用本机模型。')
         self.gallery_hint=label(left,'','muted',True)
-        bar=row(left)
-        self.action(bar,'选择图片区域',self.select_background,'upload')
-        self.clear_bg_btn=self.action(bar,'清除底图',self.clear_background,'refresh')
-        self.action(bar,'手动标注图片',self.legacy,'pen')
-        bar=row(left)
-        self.page_indicator=label(bar,'','small')
-        self.action(bar,'上一页',lambda:self.change_preview_page(-1),'check')
-        self.action(bar,'下一页',lambda:self.change_preview_page(1),'play')
+        self.gallery_hint.setMinimumHeight(20)
+        bar=row(left,gap=5)
+        self.action(bar,'选择底图',self.select_background,'photo','link').setToolTip('选择图片后拖动框选书写区域')
+        self.clear_bg_btn=self.action(bar,'清除底图',self.clear_background,style='link')
         bar.addStretch()
-        self.action(bar,'保存图片',self.save_preview,'save','primary')
-        right=card(body,4,gap=6,pad=17)
-        content_head=row(right)
-        label(content_head,'试写内容','heading',stretch=1)
-        self.margin_label=label(content_head,'页边距','muted')
-        self.page_margin=QSpinBox()
-        self.page_margin.setRange(0,50)
-        self.page_margin.setValue(12)
-        self.page_margin.setSuffix(' mm')
-        self.page_margin.setToolTip('设置 A4 页面四周的统一边距')
-        content_head.addWidget(self.page_margin)
-        self.locked.append(self.page_margin)
+        self.action(bar,'手动标注图片',self.legacy,'pen','link')
+
+        right=card(body,42,gap=8,pad=17)
+        head=row(right)
+        label(head,'试写内容','heading',stretch=1)
+        self.test_count=label(head,'','small')
         self.test_text=QTextEdit()
+        self.test_text.setAccessibleName('试写内容')
+        self.test_text.setPlaceholderText('在这里写下想试写的文字…')
         self.test_text.setToolTip(r'用 $…$ 插入单行公式，例如 $x^2+\frac{1}{2}$。公式可与正文混排。')
         self.test_text.setPlainText(self.sample())
-        self.test_text.setMinimumHeight(98)
-        self.test_text.setMaximumHeight(150)
-        right.addWidget(self.test_text,1)
+        self.test_text.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Ignored)
+        self.test_text.setMinimumHeight(86)
+        self.test_text.setMaximumHeight(225)
+        self.test_text.setStyleSheet('font-size:16px;padding:10px;')
+        right.addWidget(self.test_text,5)
         self.locked.append(self.test_text)
-        counts=row(right)
-        self.test_count=label(counts,'','small',stretch=1)
-        self.author_lines=QCheckBox('作者行模式')
-        self.author_lines.setToolTip('用当前档案已复核的整句学习连续汉字的字距、相对大小和起伏。缺少样本时沿用原排版，不添加模拟连笔。')
-        counts.addWidget(self.author_lines)
-        self.locked.append(self.author_lines)
-        self.gallery_status=label(counts,'参数自动保存','small')
-        self.gallery_status.setToolTip('在本机记住排版和纸张参数，不保存试写文字或图片。')
         self.test_text.textChanged.connect(self.update_test_count)
         self.update_test_count()
+        samples=row(right,gap=0)
+        for name,value in [('中文','明月松间照\n清泉石上流'),('英文','The quick brown fox\njumps over the lazy dog'),
+                ('数字','0123456789\n1 + 2 = 3'),('混排',None),('笔迹对照','在学习和生活中\n我认真对待每一件事'),
+                ('公式',r'$x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}$'+'\n'+r'$\int_0^1 x^2 dx=\frac{1}{3}$')]:
+            b=self.action(samples,name,lambda t=value:self.test_text.setPlainText(t or self.sample()),style='link',stretch=1)
+            b.setToolTip('用'+name+'示例替换试写文字')
+
+        tabs=row(right,gap=6)
+        self.format_pages=PageStack()
+        self.format_group=QButtonGroup(self.format_pages)
+        for index,title in enumerate(('整页样式','选区样式')):
+            tab=button(tabs,title,lambda i=index:self.format_pages.setCurrentIndex(i),style='edition',stretch=1)
+            tab.setCheckable(True)
+            self.format_group.addButton(tab,index)
+            tab.setChecked(index==0)
+            self.format_pages.addWidget(QWidget())
+        right.addWidget(self.format_pages,6)
+        general=layout(self.format_pages.widget(0),gap=5)
+        self.sliders=[]
+        self.slider_counts=[]
+        for name,lo,hi,val in [('字号',8,240,45),('笔画粗细',-300,400,0),('字间距',10,500,114),
+                               ('行间距',0,400,120),('整行倾斜',-12,12,0),('自然起伏',0,300,150)]:
+            line=row(general)
+            label(line,name,'muted').setFixedWidth(60)
+            slider=QSlider(Qt.Horizontal)
+            slider.setAccessibleName(name)
+            slider.setMinimumHeight(20)
+            slider.setRange(lo,hi)
+            line.addWidget(slider,1)
+            count=label(line,'','value')
+            count.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
+            count.setMinimumWidth(55)
+            self.slider_counts.append(count)
+            def value_changed(v,lbl=count,title=name):
+                unit=' px' if title=='字号' else '°' if title=='整行倾斜' else '%'
+                lbl.setText(str(v)+unit)
+            slider.valueChanged.connect(value_changed)
+            slider.setValue(val)
+            value_changed(val)
+            self.sliders.append(slider)
+            self.locked.append(slider)
+
+        local=layout(self.format_pages.widget(1),gap=8)
+        label(local,'选中文字后，可单独调整以下四项。','muted')
         selection=QGridLayout()
-        selection.setHorizontalSpacing(8)
-        selection.setVerticalSpacing(3)
-        right.addLayout(selection)
+        selection.setHorizontalSpacing(5)
+        selection.setVerticalSpacing(4)
+        local.addLayout(selection)
         self.char_controls=[]
         for column,(title,minimum,maximum,value,step) in enumerate((
                 ('字号 %',20,300,100,5),('粗细 %',-200,300,0,5),
@@ -863,58 +1100,69 @@ class Studio(QMainWindow):
             item.setObjectName('small')
             selection.addWidget(item,0,column)
             control=QSpinBox()
+            control.setAccessibleName('选区'+title)
+            control.setStyleSheet('padding:6px 3px;')
             control.setRange(minimum,maximum)
             control.setSingleStep(step)
             control.setValue(value)
             selection.addWidget(control,1,column)
             self.char_controls.append(control)
-        selection_bar=row(right)
-        self.action(selection_bar,'应用到选区',self.apply_char_style,'check','link')
+            self.locked.append(control)
+        selection_bar=row(local)
+        self.action(selection_bar,'应用到选区',self.apply_char_style,'check',stretch=1)
         self.action(selection_bar,'清除选区样式',self.clear_char_style,style='link')
-        self.math_reference=None
-        self.math_reference_tag=None
-        self.math_ref_button=self.action(selection_bar,'公式参考图',self.pick_math_reference,style='link')
-        self.math_ref_button.setToolTip('临时参考一张中英文手稿，只改变本地预览中的公式。无需标注，不保存原图，不改动档案。')
-        samples=row(right)
-        self.action(samples,'公式',lambda: self.test_text.setPlainText(
-            r'$x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}$'+'\n'+r'$\int_0^1 x^2 dx=\frac{1}{3}$'),
-            style='link',stretch=1)
-        for name,value in [('中文','明月松间照\n清泉石上流'),('笔迹对照','在学习和生活中\n我认真对待每一件事'),('英文','The quick brown fox\njumps over the lazy dog'),('数字','0123456789\n1 + 2 = 3'),('混排',None)]:
-            self.action(samples,name,lambda t=value:self.test_text.setPlainText(t or self.sample()),style='link',stretch=1)
-        self.sliders=[]
-        self.slider_counts=[]
-        for name,lo,hi,val in [('字号',8,240,45),('笔画粗细',-300,400,0),('字间距',10,500,114),('行间距',0,400,120),('整行倾斜',-12,12,0),('自然起伏',0,300,150)]:
-            line=row(right)
-            label(line,name,'muted',stretch=1)
-            count=label(line)
-            self.slider_counts.append(count)
-            slider=QSlider(Qt.Horizontal)
-            slider.setRange(lo,hi)
-            def value_changed(v,lbl=count,title=name):
-                unit=' px' if title=='字号' else '°' if title=='整行倾斜' else '%'
-                lbl.setText(str(v)+unit)
-            slider.valueChanged.connect(value_changed)
-            slider.setValue(val)
-            value_changed(val)
-            right.addWidget(slider)
-            self.sliders.append(slider)
-            self.locked.append(slider)
-        bar=row(right)
+        local.addStretch()
+        paper_head=row(right,gap=5)
+        label(paper_head,'纸张与墨色','heading',stretch=1)
+        self.margin_label=label(paper_head,'页边距','muted')
+        self.page_margin=QSpinBox()
+        self.page_margin.setAccessibleName('A4 页边距')
+        self.page_margin.setRange(0,50)
+        self.page_margin.setValue(12)
+        self.page_margin.setSuffix(' mm')
+        self.page_margin.setToolTip('设置 A4 页面四周的统一边距')
+        paper_head.addWidget(self.page_margin)
+        self.locked.append(self.page_margin)
+        bar=row(right,gap=6)
         self.paper=QComboBox()
+        self.paper.setAccessibleName('纸张')
         self.paper.addItems(['米色横线纸','纯白纸','透明背景','方格纸'])
         self.paper.setCurrentIndex(1)
         bar.addWidget(self.paper,1)
         self.orientation=QComboBox()
+        self.orientation.setAccessibleName('纸张方向')
         self.orientation.addItems(['A4 竖向','A4 横向'])
         bar.addWidget(self.orientation)
-        self.locked.append(self.orientation)
-        self.locked.append(self.paper)
+        self.locked.extend([self.orientation,self.paper])
         self.color_btn=self.action(bar,'墨色',self.choose_color)
         self.update_color()
+        options=row(right,gap=4)
+        self.author_lines=QCheckBox('作者行模式')
+        self.author_lines.setToolTip('用当前档案已复核的整句学习连续汉字的字距、相对大小和起伏。缺少样本时沿用原排版，不添加模拟连笔。')
+        options.addWidget(self.author_lines)
+        self.locked.append(self.author_lines)
+        options.addStretch()
+        self.math_reference=None
+        self.math_reference_tag=None
+        self.math_ref_button=self.action(options,'公式参考图',self.pick_math_reference,'photo','link')
+        self.math_ref_button.setToolTip('临时参考一张中英文手稿，只改变本地预览中的公式。无需标注，不保存原图，不改动档案。')
+        self.gallery_status=label(head,'参数自动保存','small')
+        self.gallery_status.setToolTip('在本机记住排版和纸张参数，不保存试写文字或图片。')
         self.init_gallery_settings()
-        self.action(right,'生成本地预览',self.preview,'pen','primary').setMinimumHeight(42)
-        label(right,'AI 评估  ·  确认后上传试写图，检查字距、基线和重叠。生成预览只用本机模型。','aiNotice',True)
-        self.action(right,'AI 评估当前字样',self.critique,'ai')
+        actions=row(right,gap=8)
+        self.action(actions,'换个写法',lambda:self.preview(True),'refresh').setFixedHeight(40)
+        self.action(actions,'生成本地预览',self.preview,'pen','primary',1).setFixedHeight(40)
+
+    def update_preview_actions(self):
+        available=not self.running and bool(self.preview_pages)
+        self.save_image_btn.setEnabled(available)
+        self.save_pdf_btn.setEnabled(available)
+        self.critique_btn.setEnabled(available)
+        self.clear_bg_btn.setEnabled(not self.running and self.source_image is not None)
+        self.prev_page.setEnabled(available and self.preview_page_index>0)
+        self.next_page.setEnabled(available and self.preview_page_index+1<len(self.preview_pages))
+        if not self.preview_pages and self.source_image is None:
+            self.page_indicator.clear()
 
     def init_gallery_settings(self):
         self.gallery_path=ai.SETTINGS.with_name('handwriting-gallery.json')
@@ -950,6 +1198,7 @@ class Studio(QMainWindow):
         if type(seed) is int and 0<=seed<2**31:
             self.seed=seed
         self.author_lines.setChecked(data.get('author_lines') is True)
+        # Restore the ordinary A4 orientation before stationery forces portrait.
         for name,combo in (('orientation',self.orientation),('paper',self.paper)):
             index=data.get(name)
             if type(index) is int and 0<=index<combo.count():
@@ -970,7 +1219,8 @@ class Studio(QMainWindow):
         self.gallery_timer.stop()
         data={name:control.value() for name,control in self.gallery_values.items()}
         data.update(ink=self.ink,seed=self.seed,paper=self.paper.currentIndex(),
-                    orientation=self.orientation.currentIndex(),author_lines=self.author_lines.isChecked())
+                    orientation=self.orientation.currentIndex(),
+                    author_lines=self.author_lines.isChecked())
         try:
             self.gallery_path.parent.mkdir(parents=True,exist_ok=True)
             output=QSaveFile(str(self.gallery_path))
@@ -1003,6 +1253,7 @@ class Studio(QMainWindow):
             self.picture.show_image(image)
             self.preview_image=None
             self.preview_pages=[]
+            self.update_preview_actions()
             self.page_indicator.setText('拖动框选书写区域')
             self.gallery_hint.setText('在图片上拖动选择写字范围。生成时文字会自动缩放到选区。')
         except Exception as exc:
@@ -1030,8 +1281,15 @@ class Studio(QMainWindow):
         self.picture.show_image(None)
         self.preview_image=None
         self.preview_pages=[]
-        self.page_indicator.setText('')
+        self.update_preview_actions()
         self.gallery_hint.setText('已清除图片底图。预览将使用 A4 纸张。')
+
+    @staticmethod
+    def _text_positions(text,position=0):
+        # QTextCursor indexes UTF-16 units. A Han character such as 𠮷 spans two.
+        for char in text:
+            yield position
+            position+=2 if ord(char)>0xffff else 1
 
     def apply_char_style(self):
         cursor=self.test_text.textCursor()
@@ -1039,8 +1297,8 @@ class Studio(QMainWindow):
             self.gallery_hint.setText('先在试写内容中拖动选中要调整的字符。')
             return
         size,weight,space,tilt=[control.value() for control in self.char_controls]
-        start,end=cursor.selectionStart(),cursor.selectionEnd()
-        for position in range(start,end):
+        text=cursor.selectedText()
+        for position in self._text_positions(text,cursor.selectionStart()):
             char_cursor=QTextCursor(self.test_text.document())
             char_cursor.setPosition(position)
             char_cursor.movePosition(QTextCursor.MoveOperation.NextCharacter,QTextCursor.MoveMode.KeepAnchor)
@@ -1051,15 +1309,15 @@ class Studio(QMainWindow):
             fmt.setProperty(self.CHAR_TILT,tilt)
             char_cursor.setCharFormat(fmt)
         self.test_text.setTextCursor(cursor)
-        self.gallery_hint.setText(f'已调整选区 {end-start} 个字符。生成预览查看效果。')
+        self.gallery_hint.setText(f'已调整选区 {len(text)} 个字符。生成预览查看效果。')
 
     def clear_char_style(self):
         cursor=self.test_text.textCursor()
         if not cursor.hasSelection():
             self.gallery_hint.setText('先在试写内容中拖动选中要清除样式的字符。')
             return
-        start,end=cursor.selectionStart(),cursor.selectionEnd()
-        for position in range(start,end):
+        text=cursor.selectedText()
+        for position in self._text_positions(text,cursor.selectionStart()):
             char_cursor=QTextCursor(self.test_text.document())
             char_cursor.setPosition(position)
             char_cursor.movePosition(QTextCursor.MoveOperation.NextCharacter,QTextCursor.MoveMode.KeepAnchor)
@@ -1068,13 +1326,12 @@ class Studio(QMainWindow):
                 fmt.clearProperty(prop)
             char_cursor.setCharFormat(fmt)
         self.test_text.setTextCursor(cursor)
-        self.gallery_hint.setText(f'已清除选区 {end-start} 个字符的局部样式。')
+        self.gallery_hint.setText(f'已清除选区 {len(text)} 个字符的局部样式。')
 
     def selected_char_styles(self,text):
         document=self.test_text.document()
         result=[]
-        position=0
-        for char in text:
+        for position in self._text_positions(text):
             cursor=QTextCursor(document)
             cursor.setPosition(position)
             cursor.movePosition(QTextCursor.MoveOperation.NextCharacter,QTextCursor.MoveMode.KeepAnchor)
@@ -1085,7 +1342,6 @@ class Studio(QMainWindow):
                 'space':float(fmt.property(self.CHAR_SPACE) or 1),
                 'tilt':float(fmt.property(self.CHAR_TILT) or 0),
             })
-            position+=2 if ord(char)>0xffff else 1
         return result
 
     def update_test_count(self):
@@ -1101,8 +1357,12 @@ class Studio(QMainWindow):
             self.queue_gallery_save()
 
     def update_color(self):
-        self.color_btn.setText('●  '+self.ink)
-        self.color_btn.setStyleSheet('color:'+self.ink+';background:#f4f6f5;')
+        self.color_btn.setText('墨色')
+        self.color_btn.setToolTip('选择墨色 · '+self.ink)
+        self.color_btn.setIcon(icon('pen',self.ink))
+        bg='#34423d' if QColor(self.ink).lightnessF()>.66 else 'white'
+        fg='white' if bg!='white' else '#243632'
+        self.color_btn.setStyleSheet(f'color:{fg};background:{bg};')
 
     def a4_pixels(self,orientation):
         return (1754,1240) if orientation else (1240,1754)
@@ -1160,6 +1420,7 @@ class Studio(QMainWindow):
         page=self.preview_pages[self.preview_page_index]
         self.preview_image=page.raster()
         self.picture.show_image(self.preview_image,page)
+        self.update_preview_actions()
         self.update_preview_source()
 
     def update_preview_source(self):
@@ -1254,13 +1515,18 @@ class Studio(QMainWindow):
             return pages
         def render(p,c):
             with page_reference(temporary):
-                return render_with_lines(p,c)
+                if ink_release.VARIANT!='mini':
+                    return render_with_lines(p,c)
+                from handwriting.render import ink_personal
+                with ink_personal.preview_sources() as used:
+                    result,note=render_with_lines(p,c)
+                return result,' · '.join(filter(None,(note,ink_personal.source_note(used))))
         def render_with_lines(p,c):
             if not author_lines:
                 return render_pages(p,c),''
             from handwriting.render import ink_lines
-            import re
-            if not re.search(r'[\u3400-\u9fff]{2}',original_text):
+            from handwriting.render import ink_personal
+            if not ink_personal.has_han_pair(original_text):
                 return render_pages(p,c),'无连续汉字，沿用原排版'
             p('读取已复核的整句  ·  学习字距、字幅和起伏')
             model,skipped=ink_lines.fit(profile,c)
@@ -1287,7 +1553,7 @@ class Studio(QMainWindow):
             self.show_preview_page()
             self.update_r4_device()
             direction='竖向' if orientation==0 else '横向'
-            self.gallery_hint.setText(f'A4 {direction}预览   ·   {len(original_text)} 个字符   ·   共 {len(pages)} 页   ·   按住左键拖动可放大查看笔画')
+            self.gallery_hint.setText(f'A4 {direction} · {len(original_text)} 个字符　按住鼠标左键拖动可放大笔画。')
             if temporary is not None:
                 self.gallery_hint.setText(self.gallery_hint.text()+'  ·  公式使用临时参考图')
             if note:
@@ -1354,76 +1620,113 @@ class Studio(QMainWindow):
         self.launch('检查预览',job,done)
 
     def agent_page(self,body):
-        left=card(body,7,pad=17,gap=10)
-        header=row(left)
-        label(header,'手写助手','heading',stretch=1)
+        left=card(body,65,pad=18,gap=10)
+        header=row(left,gap=6)
+        label(header,'纸上助手','heading')
+        header.addStretch()
         self.action(header,'清空对话',self.clear_chat,style='link')
-        self.chat_notice=label(left,'','aiNotice',True)
+        self.chat_warning=label(left,'完全访问已开启，可免确认读取本机文件。','warning',True)
+        self.chat_stack=PageStack()
+        left.addWidget(self.chat_stack,1)
+        welcome=QWidget()
+        self.chat_stack.addWidget(welcome)
+        intro=layout(welcome,gap=10)
+        intro.addStretch()
+        paper=Landscape()
+        paper.setMinimumHeight(102)
+        paper.setMaximumHeight(155)
+        intro.addWidget(paper,3)
+        line=layout(paper,pad=18)
+        label(line,'今天写点什么？','calligraphy')
+        intro.addSpacing(8)
+        label(intro,'从一个例子开始','muted')
+        self.starters=[]
+        for title,key,prompt in (
+                ('把附件里的短文写到横线纸上','file','把附件中的短文写到横线纸上，使用蓝黑墨水，导出 A4 PDF。'),
+                ('在照片的留白处题字','photo','在照片的留白处写下「山高水长」，字高约为旁边正文的 90%，导出图片。'),
+                ('用我的笔迹写一封信','pen','请用我的笔迹将下面这封信写在空白纸上，保留原文和换行，导出 PDF。\n')):
+            starter=self.action(intro,'  '+title,lambda t=prompt:self.fill_request(t),key,'preset')
+            starter.setToolTip(prompt)
+            self.starters.append(starter)
+        intro.addStretch()
         self.chat=QTextBrowser()
-        self.chat.setStyleSheet('border:0;background:#ffffff;padding:6px;')
+        self.chat.setStyleSheet('border:0;background:#ffffff;padding:6px;font-size:15px;')
         self.chat.setOpenLinks(False)
         self.chat.anchorClicked.connect(self.open_output)
-        left.addWidget(self.chat,1)
+        self.chat_stack.addWidget(self.chat)
         self.tool_state=label(left,'','muted',True)
-        self.tool_state.setStyleSheet('background:#eff7f4;padding:8px 10px;border-radius:8px;color:#186d60;')
         self.files_text=label(left,'','small',True)
-        label(left,'给 AI 一个字号参照，例如“字高约为旁边正文的 90%”或“占横线行距的 70%”。','muted',True)
         self.request=QPlainTextEdit()
-        self.request.setPlaceholderText('例如：把附件中的短文写进横线纸，使用蓝黑墨水，导出 PDF。')
-        self.request.setFixedHeight(100)
+        self.request.setAccessibleName('书写需求')
+        self.request.setPlaceholderText('写下内容、落笔位置和导出格式…')
+        self.request.setToolTip('可指定字号参照，如“字高为正文的 90%”或“占横线行距的 70%”。')
+        self.request.setFixedHeight(98)
         self.locked.append(self.request)
         left.addWidget(self.request)
         shortcut=QShortcut(QKeySequence('Ctrl+Return'),self.request)
         shortcut.activated.connect(self.send)
-        bar=row(left)
-        self.action(bar,'添加附件',self.attach,'attach')
-        self.action(bar,'移除全部',self.clear_files,style='link')
+        bar=row(left,gap=6)
+        self.action(bar,'添加附件',self.attach,'attach').setToolTip('添加图片、PDF、TXT、MD 或 DOCX')
+        self.remove_attachments=self.action(bar,'移除全部',self.clear_files,style='link')
         bar.addStretch()
-        self.action(bar,'发送给 AI',self.send,'send','primary')
-        label(left,'Ctrl + Enter 发送给 AI  ·  AI 按需读取文件并排版，作品另存到工作目录。','small',True)
-        right=card(body,4,pad=18,gap=7)
-        label(right,'书写偏好','heading')
-        label(right,'可多选，选中的提示会附加到每次请求。','muted',True)
+        label(bar,'Ctrl + Enter','small')
+        self.chat_notice=HintBadge(bar)
+        self.action(bar,'发送',self.send,'send','primary')
+        right=card(body,35,pad=18,gap=10)
+        head=row(right)
+        label(head,'书写偏好','heading',stretch=1)
+        self.preset_count=label(head,'','muted')
+        self.preset_count.setToolTip('可多选，每次发送时附加选中的偏好。')
+        right.addSpacing(4)
         self.presets={}
         for title,desc in tools.PRESETS.items():
-            b=button(right,title,None,style='preset')
+            b=button(right,'  '+title,None,'add','preset')
             b.setCheckable(True)
             b.setToolTip(desc)
+            b.setAccessibleDescription(desc)
             b.toggled.connect(lambda checked,t=title:self.preset_changed(t,checked))
             self.presets[title]=b
             self.locked.append(b)
-        self.preset_help=label(right,tools.PRESETS['原图融合'],'muted',True)
         right.addStretch()
         button(right,'查看内置工具',self.tool_help,'log','link')
         self.clear_chat()
 
+    def fill_request(self,text):
+        self.request.insertPlainText(text)
+        self.request.setFocus()
+
     def tool_help(self):
-        QMessageBox.information(self,'内置工具','列目录  ·  查看指定目录中的名称\n读取文件  ·  图片、PDF、文本、DOCX\n查看模型  ·  查询当前档案的可用笔迹\n定位横线  ·  标记横线并核对印刷序号\n逐空填写  ·  依纸面弧度、倾角与明暗落笔\n手写排版  ·  在白纸或原图上分块填写\n视觉复核  ·  将草稿返回给 AI 检查\n导出作品  ·  PNG、JPG、多页 PDF 或 TXT\n\n权限范围见 AI 设置底部。只在工作目录新建作品。')
+        QMessageBox.information(self,'内置工具','列目录  ·  查看指定目录中的名称\n读取文件  ·  图片、PDF、文本、DOCX\n查看模型  ·  查询当前档案的可用笔迹\n定位填空  ·  放大横线左端，单独核对印刷空号\n测量纸面  ·  标出留白区域和可写的长横线\n逐空填写  ·  依纸面弧度、倾角与明暗落笔\n手写排版  ·  分块书写或沿横线自动换行\n局部复核  ·  放大原图或草稿检查细节\n导出作品  ·  PNG、JPG、多页 PDF 或 TXT\n\n权限范围见 AI 设置中的文件权限。只在工作目录新建作品。')
 
     def preset_changed(self,title,checked):
-        self.presets[title].setText(('✓   ' if checked else '')+title)
-        self.preset_help.setText(tools.PRESETS[title])
+        self.presets[title].setIcon(icon('check' if checked else 'add'))
+        self.preset_count.setText(f'已选 {sum(b.isChecked() for b in self.presets.values())} 项')
 
     def bubble(self,who,text):
+        self.chat_stack.setCurrentIndex(1)
         content=html.escape(str(text)).replace('\n','<br>')
         self.chat.append(f'<p style="color:#157569;font-weight:bold">{who}</p><p style="color:#24433f">{content}</p>')
         self.chat.moveCursor(QTextCursor.End)
 
     def clear_files(self):
         self.paths=[]
-        self.files_text.setText('可添加图片、PDF、TXT、MD 或 DOCX')
+        self.files_text.clear()
         self.files_text.setToolTip('')
+        self.files_text.hide()
+        self.remove_attachments.hide()
 
     def clear_chat(self):
         self.clear_files()
         self.request.clear()
         self.history=[]
         self.outputs=[]
-        self.tool_state.setText('可用工具  ·  列目录、读文件、查看模型、手写排版、视觉复核、导出文件')
+        self.answer_reviews={}
+        self.tool_state.hide()
         self.chat.clear()
-        self.bubble('纸上助手','告诉我想写什么、写在哪里，以及需要的文件格式。\n\n你可以上传一张纸的照片，或让我在空白纸上书写。')
+        self.chat_stack.setCurrentIndex(0)
         for b in self.presets.values():
             b.setChecked(False)
+        self.preset_count.setText('可多选')
 
     def attach(self):
         paths,_=QFileDialog.getOpenFileNames(self,'添加附件','','图片与文档 (*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp *.pdf *.txt *.md *.docx)')
@@ -1432,15 +1735,38 @@ class Studio(QMainWindow):
             names='、'.join(p.name for p in self.paths)
             self.files_text.setText(f'已选 {len(self.paths)} 个附件  ·  '+names[:80])
             self.files_text.setToolTip(names)
+            self.files_text.show()
+            self.remove_attachments.show()
 
     def open_output(self,url):
-        if url.scheme()=='result' and url.path().isdigit():
-            index=int(url.path())
-            if index<len(self.outputs):
-                self.open_file(self.outputs[index])
+        if not url.path().isdecimal() or len(url.path())>9:
+            return
+        index=int(url.path())
+        if url.scheme()=='result' and index<len(self.outputs):
+            self.open_file(self.outputs[index])
+        elif url.scheme()=='answers' and index in self.answer_reviews:
+            self.review_answers(index)
+
+    def review_answers(self,index,*,show_differences=False):
+        from handwriting.ui.ink_widgets import AnswerDialog
+        from handwriting.assistant.ink_answer_review import check
+        if self.running or index not in self.answer_reviews:
+            return
+        items=self.answer_reviews[index]
+        config=self.config
+        ready=config.official and config.vision and bool(config.api_key())
+        dialog=AnswerDialog(self,items,self.outputs[index].name,ready,show_differences=show_differences)
+        action=dialog.exec()
+        dialog.deleteLater()
+        if action!=AnswerDialog.READ or not ready:
+            return
+        def done(count):
+            self.record(f'盲读结束 · {count} 处待核对，作品未改动')
+            self.review_answers(index,show_differences=True)
+        self.launch('准备逐空盲读',lambda p,c:check(config,items,p,c),done)
 
     def ready(self):
-        if not self.config.vision or not self.config.key:
+        if not self.config.vision or not self.config.api_key():
             self.select(3)
             self.config_status.setText('请先通过视觉验证并保存。')
             return False
@@ -1454,16 +1780,20 @@ class Studio(QMainWindow):
             self.request.setFocus()
             return
         selected=[k for k,b in self.presets.items() if b.isChecked()]
-        prompt=text+'\n'+'\n'.join(tools.PRESETS[k] for k in selected)
+        preferences='\n'.join(tools.PRESETS[k] for k in selected)
+        prompt=text+'\n'+preferences
         paths=self.paths.copy()
         summary='\n'.join(filter(None,[text,'  ·  '.join(selected),'、'.join(p.name for p in paths)]))
         self.bubble('我',summary)
         self.request.clear()
         scope=self.task_access()
         def execute(p,c):
-            return tools.agent(self.config,prompt,paths,self.history,p,c,access=scope)
+            reviews={}
+            result=tools.agent(self.config,text,paths,self.history,p,c,access=scope,
+                               preferences=preferences,reviews=reviews)
+            return result,reviews
         def done(result):
-            answer,outputs,plans=result
+            (answer,outputs,plans),reviews=result
             self.history.extend([ai.message(prompt),{'role':'assistant','content':answer+
                 '\n之前使用的排版参数：'+str(plans[-1:])[:8000]}])
             self.bubble('纸上助手',answer)
@@ -1477,7 +1807,14 @@ class Studio(QMainWindow):
                         self.chat.append(f'<a href="result:{len(self.outputs)}"><img src="{name}"></a>')
                     except Exception:
                         self.record('预览未加载，可点击文件名查看')
-                self.chat.append(f'<a href="result:{len(self.outputs)}">打开 {html.escape(path.name)}</a>')
+                index=len(self.outputs)
+                link=f'<a href="result:{index}">打开 {html.escape(path.name)}</a>'
+                if reviews.get(path):
+                    items=self.answer_reviews[index]=reviews[path]
+                    missing=sum(not item.text for item in items)
+                    hint=f'，未填 {missing}' if missing else ''
+                    link+=f'　<a href="answers:{index}">逐空核对（{len(items)} 处{hint}）</a>'
+                self.chat.append(link)
                 self.outputs.append(path)
             self.record('已完成  ·  '+str(len(outputs))+' 个新文件')
         def fail(msg):
@@ -1486,71 +1823,90 @@ class Studio(QMainWindow):
         self.launch('AI 正在理解需求',execute,done,fail)
 
 
-    def settings_page(self,stack):
-        stack.setSpacing(12)
-        body=row(stack,16)
-        left=card(body,6,pad=16,gap=5)
-        label(left,'视觉模型连接','heading')
-        label(left,'使用 OpenAI 兼容的 Chat Completions 接口。','muted',True)
-        label(left,'服务端点')
-        self.endpoint=QLineEdit()
-        self.endpoint.setPlaceholderText('https://example.com/v1')
-        left.addWidget(self.endpoint)
-        label(left,'API Key')
+    def settings_page(self,body):
+        left=card(body,53,pad=20,gap=10)
+        head=row(left)
+        label(head,'视觉模型连接','heading',stretch=1)
+        self.action(head,'重新载入',self.load_config,'refresh','link').setToolTip('恢复已保存的设置')
+        left.addStretch(1)
         bar=row(left)
+        label(bar,'服务端点',stretch=1)
+        self.action(bar,'使用 DeepSeek 官方',self.use_deepseek,style='link')
+        self.endpoint=QLineEdit()
+        self.endpoint.setAccessibleName('服务端点')
+        self.endpoint.setPlaceholderText(ai.DEEPSEEK)
+        left.addWidget(self.endpoint)
+        left.addStretch(1)
+        bar=row(left,gap=5)
+        label(bar,'API Key')
+        HintBadge(bar,'手填密钥按 Windows 账户加密保存。仅官方 deepseek-flash 支持留空使用 DEEPSEEK_API。','help')
+        bar.addStretch()
+        self.action(bar,'清除密钥',self.remove_key,style='link')
         self.key=QLineEdit()
+        self.key.setAccessibleName('API Key')
         self.key.setEchoMode(QLineEdit.Password)
         self.key.setMaxLength(2048)
-        bar.addWidget(self.key,1)
-        self.action(bar,'清除',self.remove_key,style='link')
-        label(left,'模型名称  /  服务商提供的模型 ID')
+        left.addWidget(self.key)
+        left.addStretch(1)
+        bar=row(left)
+        label(bar,'模型 ID',stretch=1)
+        button(bar,'型号参考',self.show_models,'book','link')
         self.model=QLineEdit()
+        self.model.setAccessibleName('模型 ID')
+        self.model.setPlaceholderText('输入服务商提供的模型 ID')
         left.addWidget(self.model)
-        label(left,'上下文窗口  ·  tokens')
+        left.addStretch(1)
+        bar=row(left)
+        label(bar,'上下文窗口',stretch=1)
         self.context=QSpinBox()
+        self.context.setAccessibleName('上下文窗口')
         self.context.setRange(4096,4000000)
         self.context.setSingleStep(1000)
-        left.addWidget(self.context)
-        self.assist=QCheckBox('在图片导入、训练与模型导出时启用 AI 辅助')
-        left.addWidget(self.assist)
+        self.context.setSuffix(' tokens')
+        bar.addWidget(self.context)
+        left.addStretch(1)
+        help_box=card(left,kind='soft',pad=12,gap=4)
+        assists=row(help_box,gap=4)
+        self.assist=QCheckBox('辅助图片导入、训练和导出')
+        self.assist.setCursor(Qt.PointingHandCursor)
+        self.assist.setToolTip('模板发送校正后的字格。普通笔记发送整页、分行和单字图，可能多次计费。'
+                               '训练和生成说明只发送统计与指标。关闭后仍能单独选择本次 Flash 切字、评估和对话。')
+        self.assist.setAccessibleDescription(self.assist.toolTip())
+        assists.addWidget(self.assist)
+        self.assist_info=HintBadge(assists,self.assist.toolTip(),'aiControl')
+        assists.addStretch()
+        cost=label(help_box,'开启后可能上传图片并产生费用。','small')
+        self.assist.toggled.connect(cost.setVisible)
+        cost.hide()
         self.locked.extend([self.assist,self.model,self.key,self.endpoint,self.context])
-        label(left,'发送整页、笔记分块及单字图做多轮识别和复核，可能产生费用。训练建议和生成说明只发送统计与指标。关闭后仍可单独调用 AI 评估和对话。','muted',True)
+        left.addStretch(1)
         self.config_status=label(left,'','muted',True)
-        left.addStretch()
-        label(left,'AI 视觉验证  ·  发送随机数字图片，检查模型能否读图。不会上传个人笔迹。','aiNotice',True)
-        bar=row(left)
+        bar=row(left,gap=7)
         self.action(bar,'保存设置',self.save_config,'save')
         self.action(bar,'验证视觉并保存',self.test_config,'eye','primary',1)
-        right=card(body,4,gap=6,pad=16)
-        label(right,'推荐 AI 型号','heading')
-        label(right,'以下为候选名称。请按服务商实际提供的 ID 填写，并验证图片理解能力。','muted',True)
+        self.verify_notice=HintBadge(bar,'视觉验证会发送一张随机数字图片，检查模型能否读图。不会上传个人笔迹。')
+        self.scope_panel(body)
+
+    def show_models(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle('型号参考')
+        stack=layout(dialog,pad=20)
+        label(stack,'请向服务商确认模型 ID 和读图能力。','muted')
         grid=QGridLayout()
-        grid.setHorizontalSpacing(6)
-        grid.setVerticalSpacing(3)
-        right.addLayout(grid)
-        from PySide6.QtWidgets import QLabel
+        grid.setSpacing(8)
+        stack.addLayout(grid)
         for i,name in enumerate(RECOMMENDED):
             tag=QLabel(name)
             tag.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            tag.setStyleSheet('font-family:"Segoe UI";font-size:13px;color:#215b50;background:#edf6f2;border-radius:6px;padding:4px 7px;')
+            tag.setStyleSheet('background:white;padding:6px 12px;border-radius:6px;')
             grid.addWidget(tag,i//2,i%2)
-        right.addSpacing(3)
-        label(right,'字号参考','heading')
-        label(right,'告诉 AI 参照哪一行、哪个字和比例。例如“参照题目正文，答案字高取九成，随纸张透视变化”。','muted',True)
-        label(right,'数据与权限','heading')
-        for title,desc in [
-            ('密钥保存','按 Windows 账户加密，更换端点须重新填写。'),
-            ('工具范围','只在工作目录新建作品。读取权限见下方。')]:
-            label(right,title+'  ·  '+desc,'muted',True)
-        right.addStretch()
-        self.action(right,'重新载入已保存的设置',self.load_config,'refresh','link')
-        self.scope_panel(stack)
+        button(stack,'关闭',dialog.accept)
+        dialog.exec()
+        dialog.deleteLater()
 
     def notice(self,widget,enabled,on,off):
-        widget.setText(on if enabled else off)
         widget.setObjectName('aiNotice' if enabled else 'offline')
-        widget.style().unpolish(widget)
-        widget.style().polish(widget)
+        widget.setText(on if enabled else off)
 
     def open_folder(self):
         try:
@@ -1558,23 +1914,38 @@ class Studio(QMainWindow):
         except (OSError,ValueError) as exc:
             QMessageBox.warning(self,'无法打开工作目录',str(exc))
 
-    def scope_panel(self,stack):
-        box=card(stack,pad=14,gap=6)
-        self.scope_frame=box.parentWidget()
-        bar=row(box)
-        label(bar,'AI 文件沙箱','heading')
-        self.scope_badge=label(bar,'','tag')
+    def scope_panel(self,body):
+        stack=layout(gap=14)
+        body.addLayout(stack,47)
+        box=card(stack,5,pad=20,gap=10)
+        label(box,'工作目录','heading')
+        box.addStretch()
+        self.work_dir=LocationField()
+        self.model_dir=LocationField()
+        for title,item in (('作品保存位置',self.work_dir),('当前档案的模型目录',self.model_dir)):
+            label(box,title,'muted')
+            item.setAccessibleName(title)
+            item.setStyleSheet('background:#f5f7f4;border:0;padding:10px;')
+            box.addWidget(item)
+            box.addStretch()
+        bar=row(box,gap=6)
+        self.action(bar,'选择工作目录',self.choose_workspace,'folder')
         bar.addStretch()
         self.action(bar,'恢复默认目录',self.reset_workspace,style='link')
-        self.action(bar,'选择工作目录',self.choose_workspace,'folder')
-        self.model_dir=label(box,'','muted')
-        self.work_dir=label(box,'','muted')
-        for item in (self.model_dir,self.work_dir):
-            item.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-            item.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        footer=row(box)
-        self.scope_detail=label(footer,'','muted',True,1)
-        self.full_button=self.action(footer,'开启完全访问权限',self.toggle_access,style='danger')
+        box=card(stack,4,pad=20,gap=12)
+        self.scope_frame=box.parentWidget()
+        bar=row(box)
+        label(bar,'文件权限','heading',stretch=1)
+        self.scope_badge=label(bar,'','tag')
+        self.scope_detail=label(box,'','muted',True)
+        box.addStretch()
+        self.full_button=self.action(box,'开启完全访问权限',self.toggle_access,style='danger')
+        display=card(stack,pad=16,h=True)
+        label(display,'界面','heading',stretch=1)
+        self.reduced_motion=QCheckBox('减少动态效果')
+        self.reduced_motion.setToolTip('立即生效并保存到本机，关闭切页淡入和动态笔触。')
+        self.reduced_motion.setCursor(Qt.PointingHandCursor)
+        display.addWidget(self.reduced_motion)
 
     def show_permissions(self):
         self.select(3)
@@ -1588,10 +1959,8 @@ class Studio(QMainWindow):
         for item in (self.mode_indicator,self.scope_badge):
             item.setText(mode)
             item.setStyleSheet(warn if full else '')
-        self.model_dir.setText('模型目录  ·  '+str(profiles.current.models))
-        self.work_dir.setText('工作目录  ·  '+str(access.workdir()))
-        for item in (self.model_dir,self.work_dir):
-            item.setToolTip(item.text())
+        self.model_dir.setText(str(profiles.current.models))
+        self.work_dir.setText(str(access.workdir()))
         self.full_button.setText('恢复工作区内权限' if full else '开启完全访问权限')
         self.scope_detail.setText('高风险：AI 可免确认浏览和读取本机磁盘文件，内容可能发送给服务商。仅本窗口有效。'
                                   if full else '工作区内可列目录和读取文件。外部访问逐项询问，仅本次任务有效。作品仅在工作目录新建。')
@@ -1599,8 +1968,9 @@ class Studio(QMainWindow):
         self.chat_notice.setText(('完全访问权限  ·  AI 可免确认读取本机磁盘文件。' if full else
             'AI 助手  ·  AI 可读取工作区，区外需确认。')+
             '请求、近期对话、文件名、所读内容和草稿会按需发给 AI，用于理解需求、调用本地笔迹模型排版、复核和导出。')
-        self.chat_notice.setStyleSheet(warn if full else '')
-        self.mode_indicator.setToolTip('查看 AI 设置中的文件沙箱')
+        self.chat_notice.setProperty('warning',full)
+        self.chat_warning.setVisible(full)
+        self.mode_indicator.setToolTip('查看 AI 设置中的文件权限')
 
     def choose_workspace(self):
         selected=QFileDialog.getExistingDirectory(self,'选择本档案的 AI 工作目录',str(access.workdir()))
@@ -1721,21 +2091,35 @@ class Studio(QMainWindow):
 
     def load_config(self):
         c=self.config
+        self._prefer_env=False
         self.endpoint.setText(c.endpoint)
         self.key.clear()
-        self.key.setPlaceholderText('已加密保存 · 留空沿用当前密钥' if c.key else '输入 API Key')
+        self.key.setPlaceholderText('已加密保存 · 留空沿用当前密钥' if c.key else
+            '留空使用 DEEPSEEK_API' if c.official else '输入 API Key')
         self.model.setText(c.model)
         self.context.setValue(c.context)
         self.assist.setChecked(c.assist)
         self.config_status.setText('视觉验证已通过' if c.vision else '尚未验证图片理解能力')
 
+    def use_deepseek(self):
+        self.endpoint.setText(ai.DEEPSEEK)
+        self.model.setText(ai.FLASH)
+        self.context.setValue(ai.CONTEXT)
+        self.key.clear()
+        self._prefer_env=True
+        self.key.setPlaceholderText('留空使用 DEEPSEEK_API')
+        self.config_status.setText('已检测到环境变量，请验证视觉并保存' if ai.environment_key()
+                                   else '未检测到 DEEPSEEK_API，可在上方填写密钥')
+
     def draft(self):
         endpoint=self.endpoint.text().strip().rstrip('/')
         typed=self.key.text().strip()
-        if endpoint!=self.config.endpoint and not typed and self.config.key:
-            raise ValueError('端点已更改，请为新地址重新填写密钥')
-        key=typed or self.config.key
         model=self.model.text().strip()
+        official=ai.Config(endpoint,model).official
+        if endpoint!=self.config.endpoint and not typed and self.config.key and not official:
+            raise ValueError('端点已更改，请为新地址重新填写密钥')
+        keep_key=endpoint==self.config.endpoint and not (self._prefer_env and official)
+        key=typed or (self.config.key if keep_key else '')
         verified=(endpoint,model,key)==(self.config.endpoint,self.config.model,self.config.key) and self.config.vision
         c=ai.Config(endpoint,model,self.context.value(),key,verified,self.assist.isChecked())
         c.url()
@@ -1752,6 +2136,8 @@ class Studio(QMainWindow):
         if (c.endpoint,c.model,c.key)!=(self.config.endpoint,self.config.model,self.config.key):
             self.full_access=False
             self.clear_chat()
+        if c.assist and c.official and not (self.config.assist and self.config.official):
+            self.note_mode.setCurrentIndex(1)
         self.config=c
         self.load_config()
         self.refresh()
@@ -1779,7 +2165,7 @@ class Studio(QMainWindow):
         self.launch('正在验证图片理解能力',lambda p,k:ai.vision_test(c),done,self.config_status.setText)
 
     def remove_key(self):
-        if QMessageBox.question(self,'清除密钥','从本机配置中移除密钥并关闭 AI 辅助？')==QMessageBox.Yes:
+        if QMessageBox.question(self,'清除密钥','移除手填密钥并关闭 AI 辅助？环境变量将保留。')==QMessageBox.Yes:
             self.commit_config(replace(self.config,key='',vision=False,assist=False))
 
 

@@ -75,6 +75,13 @@ def verify(modes, gpu=False):
                     if not ink_tools.handwriting("山水", 42).getbbox():
                         raise RuntimeError(f"{mode} 排版为空")
                     if ink_release.MINI:
+                        if (ink_release.STORE.parent/'ink-extension').is_dir():
+                            from handwriting.render import ink_personal
+                            with ink_personal.preview_sources() as sources_used:
+                                result = ink_tools.handwriting("山瞭喆$x^2$水", 42)
+                            if sources_used != {"瞭":True, "喆":True} or not result.getbbox():
+                                raise RuntimeError(f"缺字推理与公式混排异常 {sources_used}")
+                            print("PASS Mini 缺字推理 + 公式", flush=True)
                         mixed = r"山$x^2+\frac{1}{2}$水"
                         tiles, style = ink_tools.handwriting_inputs(mixed, 42)
                         if len(list(tiles)) != 2 or set(style["formulas"]) != {1}:

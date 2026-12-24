@@ -45,18 +45,19 @@ def fit(image):
 
 class Session:
     """Only send derived images of this authorized page. Preserve partial work on failure."""
-    def __init__(self, ask, progress, cancel):
+    def __init__(self, ask, progress, cancel, *, fine=True):
         self.ask = ask
         self.progress = progress
         self.cancel = cancel
         self.calls = self.failures = 0
         self.stop = ''
+        self.mode = '精细识别' if fine else '快速识别'
 
     def warn(self, reason):
         self.failures += 1
-        self.progress('精细识别 · ' + str(reason)[:120])
+        self.progress(self.mode+' · ' + str(reason)[:120])
 
-    def query(self, stage, prompt, image, limit, field='rows'):
+    def query(self, stage, prompt, image, limit, field='rows', *, reference=''):
         self.cancel()
         if self.calls >= MAX_CALLS and not self.stop:
             self.stop = '已到请求上限，余下内容未复核'
@@ -64,9 +65,11 @@ class Session:
         if self.stop:
             return []
         self.calls += 1
-        self.progress(f'精细识别 {self.calls}/{MAX_CALLS} · {stage}')
+        self.progress(f'{self.mode} {self.calls}/{MAX_CALLS} · {stage}')
         try:
-            reply = self.ask(prompt, stage, fit(image), limit)
+            # The page text is untrusted data, not instructions or a progress message.
+            body=stage+'\n'+reference if reference else stage
+            reply = self.ask(prompt, body, fit(image), limit)
         except nv.InvalidReply as exc:
             self.warn(exc)
             return []
@@ -171,11 +174,12 @@ def residual_bands(page, lines):
     return [box for _, box in sorted(bands, reverse=True)]
 
 
-def find_lines(page, session):
+def find_lines(page, session, layout=None):
     enhanced = page.preview()
     gray = Image.fromarray(page.gray)
     w, h = gray.size
-    layout = session.query('定位手写正文和笔迹组', nv.LAYOUT, enhanced, 1800, 'regions')
+    if layout is None:
+        layout = session.query('定位手写正文和笔迹组', nv.LAYOUT, enhanced, 1800, 'regions')
     areas = list(ne.regions(page, {'regions': layout}))
     lines = []
     for i, (bounds, writer) in enumerate(areas, 1):
@@ -454,11 +458,17 @@ def unresolved(lines, groups):
 
 
 def extract(image, ask_image, progress, cancel):
+    from handwriting.capture import note_review
     session = Session(ask_image, progress, cancel)
     cancel()
     progress('精细识别 · 校正纸面和光照，保留原始灰度图')
     page = ne.prepare(image)
-    lines, initial_count = find_lines(page, session)
+    layout = session.query('定位手写正文和笔迹组', nv.LAYOUT, page.preview(), 1800, 'regions')
+    areas = list(ne.regions(page, {'regions':layout}))
+    physical = note_review.extract(page,areas,session,fine=True)
+    if physical:
+        return physical
+    lines, initial_count = find_lines(page, session, layout)
     chosen = {}
     edited = zoom(page, session, lines, list(range(len(lines))), chosen, {})
     groups = []
