@@ -1,11 +1,11 @@
 # 纸上 · 手写工作室
 
-**[下载 1.4 版软件与本机识别组件](https://github.com/ShiKaXi/HandWriting/releases/tag/v1.4.0)**　Windows ZIP 不含模型。Android 1.4 安装包内置模型，仅通过发布页的网盘提供，适用于 Android 15 及以上的 arm64-v8a 手机。
+**[下载 Windows x64 完整安装程序 1.4.1](https://pan.baidu.com/s/1W7ECeU2PN0KUuKDxzPlz6A?pwd=pabw)**（约 2.13 GB，内置 Mini、数学公式、缺字扩展、OCR、运行环境和基础配置，安装后无需另下模型）　[1.4 版源码与便携包](https://github.com/ShiKaXi/HandWriting/releases/tag/v1.4.0) · Android 1.4 安装包内置模型，适用于 Android 15 及以上的 arm64-v8a 手机。
 
 > [!IMPORTANT]
-> **推荐下载 [R4 Mini 普通版、数学公式模型及字扩展（百度网盘）](https://pan.baidu.com/s/1aQYfGOZKvEoDwHdgtKfYcg?pwd=pyiz)**　提取码 `pyiz`
+> **完整安装程序适合首次使用。** 便携版和源码版用户可下载 [R4 Mini 普通版、数学公式模型及字扩展](https://pan.baidu.com/s/1aQYfGOZKvEoDwHdgtKfYcg?pwd=pyiz)，提取码 `pyiz`。
 >
-> 首次安装请下载完整包（约 2.13 GB）。已安装旧版 Mini 和公式模型的用户可[只补装字扩展](#mini-缺字推理)（约 21 MB），无需重训。
+> Windows 完整安装版已包含可直接试用的基础模型。已安装旧版 Mini 和公式模型的用户可[只补装字扩展](#mini-缺字推理)（约 21 MB），无需重训。
 >
 > [安装模型](#安装墨忆-r4) · [公式示例](MATHWRITING.md) · [用合成字试写](#第一次试写)
 >
@@ -33,6 +33,18 @@
 | AI 设置 | 连接用户自选的视觉服务，验证读图能力，管理辅助开关、各档案的工作目录和文件权限 |
 
 ## 安装与启动
+
+### Windows x64 完整安装版（推荐）
+
+下载并运行 [`InkMemory-1.4.1-Windows-x64-Full-Setup.exe`](https://pan.baidu.com/s/1W7ECeU2PN0KUuKDxzPlz6A?pwd=pabw)（约 2.13 GB，提取码 `pabw`）。安装程序已包含 Mini 普通模型、数学公式模型、Mini 缺字扩展、本机 OCR 组件、CPU 运行环境及基础配置。安装完成后即可打开工作室试写汉字、公式和缺字，也可使用本机笔记识别，不需要另行下载模型或安装 Python。
+
+可用 PowerShell 核对下载文件完整性：
+
+```powershell
+Get-FileHash .\InkMemory-1.4.1-Windows-x64-Full-Setup.exe -Algorithm SHA256
+```
+
+预期 SHA256 为 `7688f168d9ff9de1f00a0921777891fb6dda0fd6bb907d9fc66c84ea5e67cd6e`。安装包及随附模型只可在取得相应授权的范围内用于非商业研究，详见下方许可说明和安装包内的 NOTICE 文件。
 
 ### Windows 便携版
 
